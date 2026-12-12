@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- In-app copy is bilingual (EN | Tamil) and lives in i18n/RiderStrings.kt. -->
+    <string name="app_name" translatable="false">Sandos Rider</string>
+    <string name="location_channel_name" translatable="false">Live trip tracking</string>
+    <string name="dispatch_channel_name" translatable="false">New delivery offers</string>
+</resources>

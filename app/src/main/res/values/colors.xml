@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sandos_ember">#FFE8501A</color>
+    <color name="sandos_ember_bright">#FFFF5C26</color>
+    <color name="sandos_obsidian_canvas">#FF100F0E</color>
+    <color name="sandos_obsidian_card">#FF1A1816</color>
+    <color name="sandos_daylight_canvas">#FFF7F5F2</color>
+    <color name="sandos_white">#FFFFFFFF</color>
+</resources>

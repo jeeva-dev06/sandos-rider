@@ -1,0 +1,26 @@
+package com.sandos.rider.data.prefs
+
+import com.sandos.rider.i18n.Lang
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+
+data class AppSettings(
+    val lang: Lang = Lang.EN,
+    val darkMode: Boolean = true,
+    val demoMode: Boolean = false,
+    /** Empty = use BuildConfig.DEFAULT_API_URL. */
+    val serverUrl: String = "",
+)
+
+/** Persisted app preferences (DataStore in the app, in-memory in tests/previews). */
+interface SettingsRepository {
+    val settings: Flow<AppSettings>
+    suspend fun update(transform: (AppSettings) -> AppSettings)
+}
+
+class InMemorySettingsRepository(initial: AppSettings = AppSettings()) : SettingsRepository {
+    private val state = MutableStateFlow(initial)
+    override val settings: Flow<AppSettings> = state
+    override suspend fun update(transform: (AppSettings) -> AppSettings) = state.update(transform)
+}
