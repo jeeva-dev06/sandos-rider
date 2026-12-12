@@ -14,7 +14,7 @@ val SandosShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 
@@ -27,8 +27,8 @@ object SandosTheme {
 }
 
 /**
- * Sandos Rider theme. Riders default to Warm Obsidian ([darkTheme] = true);
- * High-Contrast Daylight is a Profile toggle for harsh noon sun.
+ * Sandos Rider theme. Riders default to Midnight Cockpit ([darkTheme] = true);
+ * Chennai Noon High-Contrast Light is 1-tap or Auto-Sunlight for harsh 2 PM outdoor glare.
  */
 @Composable
 fun SandosRiderTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
@@ -39,16 +39,20 @@ fun SandosRiderTheme(darkTheme: Boolean = true, content: @Composable () -> Unit)
             onPrimaryContainer = c.emberBright, secondary = c.emerald, tertiary = c.amber,
             background = c.canvas, onBackground = c.textPrimary, surface = c.card,
             onSurface = c.textPrimary, surfaceVariant = c.cardElevated, onSurfaceVariant = c.textSecondary,
-            surfaceContainer = c.card, surfaceContainerHigh = c.cardElevated, surfaceContainerLow = c.card,
+            surfaceContainerLowest = c.cardSunken, surfaceContainerLow = c.card,
+            surfaceContainer = c.card, surfaceContainerHigh = c.cardElevated,
+            surfaceContainerHighest = c.cardElevated,
             outline = c.hairline, outlineVariant = c.hairline, error = c.crimson, scrim = c.scrim,
         )
     } else {
         lightColorScheme(
             primary = c.ember, onPrimary = c.onEmber, primaryContainer = c.emberSoft,
-            onPrimaryContainer = c.ember, secondary = c.emerald, tertiary = c.amber,
+            onPrimaryContainer = c.emberDeep, secondary = c.emerald, tertiary = c.amber,
             background = c.canvas, onBackground = c.textPrimary, surface = c.card,
-            onSurface = c.textPrimary, surfaceVariant = c.cardElevated, onSurfaceVariant = c.textSecondary,
-            surfaceContainer = c.card, surfaceContainerHigh = c.cardElevated, surfaceContainerLow = c.card,
+            onSurface = c.textPrimary, surfaceVariant = c.cardSunken, onSurfaceVariant = c.textSecondary,
+            surfaceContainerLowest = c.card, surfaceContainerLow = c.card,
+            surfaceContainer = c.card, surfaceContainerHigh = c.cardElevated,
+            surfaceContainerHighest = c.cardSunken,
             outline = c.hairline, outlineVariant = c.hairline, error = c.crimson, scrim = c.scrim,
         )
     }

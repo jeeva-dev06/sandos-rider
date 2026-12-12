@@ -2,69 +2,91 @@ package com.sandos.rider.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import com.sandos.rider.ui.components.ReturnToKitchenPulseCard
-import com.sandos.rider.ui.components.ShiftControlsPanel
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.sandos.rider.data.api.Branch
 import com.sandos.rider.data.api.Customer
@@ -72,24 +94,47 @@ import com.sandos.rider.data.api.DispatchOffer
 import com.sandos.rider.data.api.DropAddress
 import com.sandos.rider.data.api.DutyStatus
 import com.sandos.rider.data.api.Earnings
+import com.sandos.rider.data.api.KitchenReturnPulse
 import com.sandos.rider.data.api.KitchenStatus
 import com.sandos.rider.data.api.OrderItem
+import com.sandos.rider.data.api.OrderStatus
 import com.sandos.rider.data.api.PaymentMode
+import com.sandos.rider.data.api.PickupChance
 import com.sandos.rider.data.api.RiderOrder
 import com.sandos.rider.data.api.RiderProfile
+import com.sandos.rider.domain.ShiftControlsReducer
 import com.sandos.rider.i18n.Lang
+import com.sandos.rider.i18n.LocalLang
 import com.sandos.rider.i18n.S
 import com.sandos.rider.i18n.bi
 import com.sandos.rider.i18n.tr
 import com.sandos.rider.ui.RiderAction
 import com.sandos.rider.ui.RiderUiState
+import com.sandos.rider.ui.components.BreathingStatusDot
+import com.sandos.rider.ui.components.EmberGradientButton
+import com.sandos.rider.ui.components.IntelligencePill
+import com.sandos.rider.ui.components.MapKitchenPulsePill
+import com.sandos.rider.ui.components.ReturnToKitchenPulseCard
+import com.sandos.rider.ui.components.RiderPillShape
+import com.sandos.rider.ui.components.SandosSurfaceCard
+import com.sandos.rider.ui.components.ShiftControlsPanel
+import com.sandos.rider.ui.components.TacticalOmrMapCanvas
+import com.sandos.rider.ui.components.TacticalStopMarker
+import com.sandos.rider.ui.components.softShadow
 import com.sandos.rider.ui.theme.SandosRiderTheme
 import com.sandos.rider.ui.theme.SandosTheme
 import com.sandos.rider.util.Format
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * Rider home: duty toggle, today's snapshot, assigned order, live available orders with KDS status.
+ * Map-first Tactical Home Cockpit:
+ * - Top ~55% full-bleed interactive OMR map with live Kitchen Grill Heat Ring & Rider Radar
+ * - Floating Branch + Pulse pill & Safety Shield (SOS)
+ * - Floating bottom sheet with compact KPIs, streak bar, single Go-Online control / Quick Shift Pill Dock
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RiderHomeScreen(
     state: RiderUiState,
@@ -98,570 +143,750 @@ fun RiderHomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val c = SandosTheme.colors
+    val context = LocalContext.current
     val online = state.duty == DutyStatus.ONLINE
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(c.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item { HomeTopBar(state, onAction) }
+    var showShiftSheet by remember { mutableStateOf(false) }
 
-        if (!state.networkOnline) {
-            item { HomeBanner(tr(S.NETWORK_OFFLINE), Icons.Rounded.WifiOff) }
-        }
-        if (state.pendingSyncCount > 0) {
-            item { HomeBanner(tr(S.PENDING_SYNC, state.pendingSyncCount), Icons.Rounded.Sync) }
-        }
+    val branch = state.rider?.branch
+    val branchLabel = shortBranchLabel(branch?.name, branch?.area)
+    val pulse = state.kitchenPulse
+    val onBreak = state.shift.isOnBreak && ShiftControlsReducer.breakSecondsLeft(state.shift, state.nowMs) > 0
 
-        state.lastDeliveredPayout?.let { payout ->
-            item { DeliveredCelebration(payout) { onAction(RiderAction.DismissDeliveredBanner) } }
-        }
+    val activeStops = state.activeOrder?.let { ord ->
+        listOf(
+            TacticalStopMarker(
+                id = ord.id,
+                label = ord.orderNumber,
+                area = ord.drop.area,
+                lat = ord.drop.lat,
+                lng = ord.drop.lng,
+                bagColor = ord.bagColor,
+                isFocused = true,
+            ),
+        )
+    }.orEmpty()
 
-        item { SnapshotCard(state) }
+    Box(modifier = modifier.fillMaxSize().background(c.canvas)) {
+        // Top 56% Tactical Map Backdrop
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.56f)
+                .align(Alignment.TopCenter),
+        ) {
+            TacticalOmrMapCanvas(
+                modifier = Modifier.fillMaxSize(),
+                online = online,
+                kitchenLat = branch?.lat ?: 12.9400,
+                kitchenLng = branch?.lng ?: 80.2300,
+                stops = activeStops,
+                pickupChance = pulse?.expectedPickupChance ?: PickupChance.HIGH,
+                showRadarOnRider = online && state.activeOrder == null,
+                dimWhenOffline = true,
+            )
 
-        if (online) {
-            item { ShiftControlsPanel(shift = state.shift, nowMs = state.nowMs, onAction = onAction) }
-        }
+            // Subtle bottom fade into the floating cockpit sheet
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, c.canvas))),
+            )
 
-        val pulse = state.kitchenPulse
-        if (online && state.activeOrder == null && pulse != null && !state.shift.isOnBreak) {
-            item { ReturnToKitchenPulseCard(pulse) }
-        }
+            // Floating Top HUD
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                // Compact branch + live status pill (never truncated as "Sandos ...")
+                Row(
+                    modifier = Modifier
+                        .softShadow(4.dp, RiderPillShape)
+                        .clip(RiderPillShape)
+                        .background(c.card.copy(alpha = 0.94f))
+                        .border(1.dp, c.hairline, RiderPillShape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = c.ember, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = branchLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = c.textPrimary,
+                        maxLines = 1,
+                    )
+                    BreathingStatusDot(
+                        color = if (online) c.emerald else c.textMuted,
+                        size = 7.dp,
+                        pulse = online,
+                    )
+                    Text(
+                        text = if (online) tr(S.ONLINE) else tr(S.OFFLINE),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (online) c.emerald else c.textMuted,
+                    )
+                }
 
-        state.activeOrder?.let { order ->
-            item { AssignedOrderCard(order, onOpenActive) }
-        }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (online) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .softShadow(4.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(c.card.copy(alpha = 0.94f))
+                                .border(1.dp, c.hairline, CircleShape)
+                                .clickable(enabled = !state.dutyBusy) { onAction(RiderAction.ToggleDuty) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (state.dutyBusy) {
+                                CircularProgressIndicator(color = c.ember, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(
+                                    Icons.Rounded.PowerSettingsNew,
+                                    contentDescription = tr(S.GO_OFFLINE),
+                                    tint = c.textSecondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
 
-        if (state.activeOrder == null) {
-            if (!online) {
-                item { OfflineIdle(state.dutyBusy) { onAction(RiderAction.ToggleDuty) } }
-            } else if (state.available.isEmpty()) {
-                item { RadarIdle() }
+                    // Compact Safety Shield (SOS)
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .softShadow(4.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(c.crimsonSoft)
+                            .border(1.dp, c.crimson.copy(alpha = 0.5f), CircleShape)
+                            .clickable {
+                                onAction(RiderAction.TriggerSos)
+                                val phone = state.rider?.managerPhone?.ifBlank { null } ?: "112"
+                                context.startActivity(
+                                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Security,
+                            contentDescription = tr(S.SOS),
+                            tint = c.crimson,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
-        }
 
-        if (online && state.available.isNotEmpty()) {
-            item {
-                Text(
-                    tr(S.AVAILABLE_ORDERS),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = c.textPrimary,
-                    modifier = Modifier.padding(top = 4.dp),
+            // Live Kitchen Heat Ring badge floating cleanly on the map above the sheet
+            if (pulse != null) {
+                val chanceText = when (pulse.expectedPickupChance) {
+                    PickupChance.HIGH -> tr(S.PULSE_HIGH)
+                    PickupChance.MEDIUM -> tr(S.PULSE_MEDIUM)
+                    PickupChance.LOW -> tr(S.PULSE_LOW)
+                }
+                MapKitchenPulsePill(
+                    grillingCount = pulse.grillingOrdersCount,
+                    chance = pulse.expectedPickupChance,
+                    label = chanceText,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 16.dp, bottom = 52.dp),
                 )
             }
-            items(state.available, key = { it.offerId }) { offer ->
-                OfferCard(offer) { onAction(RiderAction.AcceptOffer(offer.offerId)) }
+        }
+
+        // Bottom Floating Cockpit Sheet
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.52f)
+                .align(Alignment.BottomCenter),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            color = c.canvas,
+            border = BorderStroke(1.dp, c.hairline),
+            shadowElevation = if (c.isDark) 0.dp else 10.dp,
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Subtle grab handle
+                item {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(RiderPillShape)
+                                .background(c.hairline),
+                        )
+                    }
+                }
+
+                if (!state.networkOnline) {
+                    item { CompactBanner(tr(S.NETWORK_OFFLINE), Icons.Rounded.WifiOff, c.amber, c.amberSoft) }
+                }
+                if (state.pendingSyncCount > 0) {
+                    item { CompactBanner(tr(S.PENDING_SYNC, state.pendingSyncCount), Icons.Rounded.Sync, c.amber, c.amberSoft) }
+                }
+
+                state.lastDeliveredPayout?.let { payout ->
+                    item {
+                        DeliveredCelebrationRow(payout = payout) {
+                            onAction(RiderAction.DismissDeliveredBanner)
+                        }
+                    }
+                }
+
+                // Today's compact KPI strip + Streak bar
+                item { CompactKpiAndStreakCard(state) }
+
+                if (!online) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = tr(S.OFFLINE_HINT),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.textSecondary,
+                            )
+                            SlideOrTapDutyButton(
+                                label = tr(S.HOME_DUTY_CTA),
+                                busy = state.dutyBusy,
+                                onActivate = { onAction(RiderAction.ToggleDuty) },
+                            )
+                        }
+                    }
+                } else {
+                    // Quick Shift Pill Dock
+                    item {
+                        QuickShiftPillDock(
+                            state = state,
+                            onBreak = onBreak,
+                            onOpenShiftSheet = { showShiftSheet = true },
+                            onAction = onAction,
+                        )
+                    }
+
+                    if (onBreak) {
+                        item {
+                            val left = ShiftControlsReducer.breakSecondsLeft(state.shift, state.nowMs)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(c.amberSoft)
+                                    .border(1.dp, c.amber.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Coffee, null, tint = c.amber, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(tr(S.BREAK_ON, Format.clock(left)), style = SandosTheme.numeric.small, color = c.amber)
+                                    Text(tr(S.BREAK_STREAK_SAFE), style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                                }
+                                TextButton(onClick = { onAction(RiderAction.EndBreak) }) {
+                                    Text(tr(S.BREAK_END), color = c.amber, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    state.activeOrder?.let { order ->
+                        item {
+                            ActiveBannerCard(order = order, onOpenActive = onOpenActive)
+                        }
+                    }
+
+                    if (state.available.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = tr(S.AVAILABLE_ORDERS),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = c.textPrimary,
+                            )
+                        }
+                        items(state.available, key = { it.offerId }) { offer ->
+                            AvailableOfferCard(offer) { onAction(RiderAction.AcceptOffer(offer.offerId)) }
+                        }
+                    } else if (state.activeOrder == null) {
+                        if (pulse != null && !onBreak) {
+                            item { ReturnToKitchenPulseCard(pulse) }
+                        } else {
+                            item {
+                                SandosSurfaceCard(color = c.cardElevated, padding = 14.dp) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        BreathingStatusDot(color = c.emerald, size = 10.dp)
+                                        Text(
+                                            text = tr(S.WAITING_FOR_ORDERS),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = c.textSecondary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showShiftSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showShiftSheet = false },
+            sheetState = sheetState,
+            containerColor = c.canvas,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = tr(S.HOME_SHIFT_QUICK),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = c.textPrimary,
+                )
+                ShiftControlsPanel(
+                    shift = state.shift,
+                    nowMs = state.nowMs,
+                    onAction = onAction,
+                )
+                Spacer(Modifier.height(8.dp))
             }
         }
     }
 }
 
-// ---------------------------------------------------------------- top bar
+private fun shortBranchLabel(name: String?, area: String?): String {
+    val cleanArea = area?.trim().orEmpty()
+    val cleanName = name?.trim().orEmpty().removePrefix("Sandos ").trim()
+    return when {
+        cleanName.isNotBlank() -> cleanName
+        cleanArea.isNotBlank() -> cleanArea
+        else -> "Thoraipakkam"
+    }
+}
 
 @Composable
-private fun HomeTopBar(state: RiderUiState, onAction: (RiderAction) -> Unit) {
+private fun CompactKpiAndStreakCard(state: RiderUiState) {
     val c = SandosTheme.colors
-    val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val trips = state.earnings?.todayTrips ?: 0
+    val net = state.netProfitToday?.net ?: state.earnings?.todayEarnings ?: 0
+    val cod = state.vault?.cashInHand ?: state.cashShift?.cashInHand ?: 0
+    val streak = state.earnings?.onTimeStreak ?: 0
+    val target = (state.earnings?.streakTarget ?: 10).coerceAtLeast(1)
+    val bonus = state.earnings?.streakBonus ?: 150
+    val fraction = (streak.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+
+    SandosSurfaceCard(color = c.card, padding = 14.dp, elevation = 2.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            KpiStatItem(
+                value = trips.toString(),
+                label = tr(S.STAT_TRIPS),
+                tint = c.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Box(Modifier.width(1.dp).height(28.dp).background(c.hairline))
+            KpiStatItem(
+                value = Format.rupees(net),
+                label = tr(S.PROFIT_NET),
+                tint = c.emerald,
+                modifier = Modifier.weight(1f),
+            )
+            Box(Modifier.width(1.dp).height(28.dp).background(c.hairline))
+            KpiStatItem(
+                value = Format.rupees(cod),
+                label = tr(S.STAT_COD_HELD),
+                tint = if (cod > 0) c.amber else c.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        // Streak progress bar
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .clip(CircleShape)
-                    .background(c.card)
-                    .border(1.dp, c.hairline, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Storefront, null, tint = c.ember, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
                 Text(
-                    state.rider?.branch?.name ?: tr(S.APP_NAME),
-                    style = MaterialTheme.typography.labelLarge,
+                    text = tr(S.ON_TIME_STREAK),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.textSecondary,
+                )
+                Text(
+                    text = tr(S.HOME_STREAK_TARGET, streak, target, Format.rupees(bonus)),
+                    style = SandosTheme.numeric.micro,
+                    color = c.ember,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RiderPillShape)
+                    .background(c.cardSunken),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fraction)
+                        .clip(RiderPillShape)
+                        .background(c.emberGradient),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiStatItem(
+    value: String,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = value, style = SandosTheme.numeric.medium, color = tint, maxLines = 1)
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = SandosTheme.colors.textMuted, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SlideOrTapDutyButton(
+    label: String,
+    busy: Boolean,
+    onActivate: () -> Unit,
+) {
+    val c = SandosTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestActivate by rememberUpdatedState(onActivate)
+    val dragOffset = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val thumbSize = 48.dp
+    val pad = 5.dp
+    val thumbPx = with(density) { thumbSize.toPx() }
+    val padPx = with(density) { pad.toPx() }
+
+    val hint = rememberInfiniteTransition(label = "goOnlineChevrons")
+    val phase by hint.animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "p")
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .softShadow(6.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(c.emberGradient)
+            .clickable(enabled = !busy) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                latestActivate()
+            },
+    ) {
+        val totalPx = with(density) { maxWidth.toPx() }
+        val maxTravel = (totalPx - thumbPx - padPx * 2).coerceAtLeast(1f)
+
+        // Centered label
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+            color = c.onEmber,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 64.dp),
+        )
+
+        // Trailing shimmer chevrons
+        Row(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(2) { i ->
+                val shifted = ((phase - i * 0.25f) % 1f + 1f) % 1f
+                val pulse = 1f - abs(2f * shifted - 1f)
+                Icon(
+                    Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = c.onEmber.copy(alpha = 0.35f + 0.65f * pulse),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        // Slideable thumb
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset { IntOffset((padPx + dragOffset.value).roundToInt(), 0) }
+                .size(thumbSize)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.22f))
+                .pointerInput(maxTravel, busy) {
+                    if (busy) return@pointerInput
+                    var dragged = 0f
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragged = (dragged + dragAmount).coerceIn(0f, maxTravel)
+                            scope.launch { dragOffset.snapTo(dragged) }
+                        },
+                        onDragEnd = {
+                            scope.launch {
+                                if (dragged / maxTravel >= 0.72f) {
+                                    dragOffset.animateTo(maxTravel, tween(100))
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    latestActivate()
+                                }
+                                dragged = 0f
+                                dragOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                            }
+                        },
+                        onDragCancel = {
+                            dragged = 0f
+                            scope.launch { dragOffset.animateTo(0f) }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (busy) {
+                CircularProgressIndicator(color = c.onEmber, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+            } else {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = label, tint = c.onEmber, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickShiftPillDock(
+    state: RiderUiState,
+    onBreak: Boolean,
+    onOpenShiftSheet: () -> Unit,
+    onAction: (RiderAction) -> Unit,
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        item {
+            ShiftDockPill(
+                icon = Icons.Rounded.Coffee,
+                label = tr(S.BREAK_TAKE),
+                active = onBreak,
+                onClick = onOpenShiftSheet,
+            )
+        }
+        item {
+            ShiftDockPill(
+                icon = Icons.Rounded.Home,
+                label = tr(S.HEADING_HOME),
+                active = state.shift.headingHomeEnabled,
+                onClick = onOpenShiftSheet,
+            )
+        }
+        item {
+            ShiftDockPill(
+                icon = Icons.Rounded.Umbrella,
+                label = tr(S.HOME_RAIN_SHORT),
+                active = state.shift.rainGloveModeEnabled,
+                onClick = { onAction(RiderAction.SetRainGloveMode(!state.shift.rainGloveModeEnabled)) },
+            )
+        }
+        item {
+            ShiftDockPill(
+                icon = Icons.Rounded.RecordVoiceOver,
+                label = tr(S.HOME_VOICE_SHORT, state.lang.shortLabel),
+                active = state.shift.voiceCuesEnabled,
+                onClick = { onAction(RiderAction.SetVoiceCues(!state.shift.voiceCuesEnabled)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShiftDockPill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = SandosTheme.colors
+    Row(
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .clip(RiderPillShape)
+            .background(if (active) c.emberSoft else c.card)
+            .border(1.dp, if (active) c.ember.copy(alpha = 0.6f) else c.hairline, RiderPillShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = if (active) c.ember else c.textSecondary, modifier = Modifier.size(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) c.ember else c.textPrimary,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ActiveBannerCard(order: RiderOrder, onOpenActive: () -> Unit) {
+    val c = SandosTheme.colors
+    SandosSurfaceCard(
+        color = c.emberSoft,
+        borderColor = c.ember.copy(alpha = 0.55f),
+        padding = 14.dp,
+        onClick = onOpenActive,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(c.emberGradient),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.TwoWheeler, contentDescription = null, tint = c.onEmber, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${order.orderNumber} · ${order.drop.area}",
+                    style = MaterialTheme.typography.titleSmall,
                     color = c.textPrimary,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            Spacer(Modifier.weight(1f))
-            LanguageSwitch(state.lang) { onAction(RiderAction.ToggleLanguage) }
-            Spacer(Modifier.width(10.dp))
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(c.crimson)
-                    .clickable {
-                        val phone = state.rider?.managerPhone?.ifBlank { null } ?: "112"
-                        context.startActivity(
-                            Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(tr(S.SOS), style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.ExtraBold)
-            }
-        }
-        DutyPill(state.duty == DutyStatus.ONLINE, state.dutyBusy) { onAction(RiderAction.ToggleDuty) }
-    }
-}
-
-@Composable
-private fun LanguageSwitch(lang: Lang, onToggle: () -> Unit) {
-    val c = SandosTheme.colors
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(c.card)
-            .border(1.dp, c.hairline, CircleShape)
-            .padding(3.dp),
-    ) {
-        Lang.entries.forEach { l ->
-            val selected = l == lang
-            Box(
-                modifier = Modifier
-                    .height(44.dp)
-                    .width(48.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) c.ember else Color.Transparent)
-                    .clickable(enabled = !selected, onClick = onToggle),
-                contentAlignment = Alignment.Center,
-            ) {
                 Text(
-                    l.shortLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) c.onEmber else c.textSecondary,
-                    fontWeight = FontWeight.Bold,
+                    text = tr(S.HOME_ACTIVE_BANNER),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.ember,
+                    maxLines = 1,
                 )
             }
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = c.ember)
         }
     }
 }
 
 @Composable
-private fun onEmeraldColor(): Color {
-    val c = SandosTheme.colors
-    return if (c.isDark) c.canvas else Color.White
-}
-
-@Composable
-private fun DutyPill(online: Boolean, busy: Boolean, onClick: () -> Unit) {
-    val c = SandosTheme.colors
-    val bg = if (online) c.emerald else c.cardElevated
-    val fg = if (online) onEmeraldColor() else c.textSecondary
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .then(if (online) Modifier else Modifier.border(1.dp, c.hairline, CircleShape))
-            .clickable(enabled = !busy, onClick = onClick)
-            .padding(horizontal = 22.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (busy) {
-            CircularProgressIndicator(color = fg, strokeWidth = 3.dp, modifier = Modifier.size(22.dp))
-        } else if (online) {
-            PulsingDot(fg, 14.dp)
-        } else {
-            Box(Modifier.size(14.dp).clip(CircleShape).background(c.textMuted))
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            if (online) tr(S.ONLINE) else tr(S.OFFLINE),
-            style = MaterialTheme.typography.titleLarge,
-            color = fg,
-            fontWeight = FontWeight.ExtraBold,
-        )
-        Spacer(Modifier.weight(1f))
-        Text(
-            if (online) tr(S.GO_OFFLINE) else tr(S.GO_ONLINE),
-            style = MaterialTheme.typography.labelLarge,
-            color = fg.copy(alpha = 0.85f),
-        )
-    }
-}
-
-@Composable
-private fun PulsingDot(color: Color, size: Dp) {
-    val t = rememberInfiniteTransition(label = "dot")
-    val scale = t.animateFloat(1f, 1.9f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "dotScale").value
-    Box(Modifier.size(size * 1.9f), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .size(size * scale)
-                .alpha((1.9f - scale).coerceIn(0f, 1f) * 0.6f)
-                .background(color, CircleShape),
-        )
-        Box(Modifier.size(size).background(color, CircleShape))
-    }
-}
-
-@Composable
-private fun pulseAlpha(): Float {
-    val t = rememberInfiniteTransition(label = "pulse")
-    return t.animateFloat(0.45f, 1f, infiniteRepeatable(tween(850), RepeatMode.Reverse), label = "pulseA").value
-}
-
-// ---------------------------------------------------------------- shared card
-
-@Composable
-private fun HomeCard(
-    modifier: Modifier = Modifier,
-    container: Color = SandosTheme.colors.card,
-    border: Color = SandosTheme.colors.hairline,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(container)
-            .border(BorderStroke(1.dp, border), shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(18.dp),
-        content = content,
-    )
-}
-
-@Composable
-private fun HomeBanner(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    val c = SandosTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(c.amberSoft)
-            .border(1.dp, c.amber.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = c.amber, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
-    }
-}
-
-@Composable
-private fun SmallChip(text: String, bg: Color, fg: Color) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        color = fg,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-    )
-}
-
-// ---------------------------------------------------------------- delivered
-
-@Composable
-private fun DeliveredCelebration(payout: Int, onDismiss: () -> Unit) {
-    val c = SandosTheme.colors
-    HomeCard(container = c.emeraldSoft, border = c.emerald.copy(alpha = 0.6f)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.CheckCircle, null, tint = c.emerald, modifier = Modifier.size(40.dp))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tr(S.DELIVERED), style = MaterialTheme.typography.headlineSmall, color = c.textPrimary)
-                Text(
-                    tr(S.DELIVERED_EARNED, Format.rupees(payout)),
-                    style = SandosTheme.numeric.medium,
-                    color = c.emerald,
-                )
-            }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Close, tr(S.CLOSE), tint = c.textSecondary)
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------- snapshot
-
-@Composable
-private fun SnapshotCard(state: RiderUiState) {
-    val c = SandosTheme.colors
-    val earnings = state.earnings
-    val held = state.vault?.cashInHand ?: state.cashShift?.cashInHand ?: 0
-    HomeCard {
-        Text(tr(S.TODAY_SNAPSHOT), style = MaterialTheme.typography.titleMedium, color = c.textSecondary)
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(tr(S.STAT_TRIPS), (earnings?.todayTrips ?: 0).toString(), c.textPrimary, Modifier.weight(1f))
-            StatTile(tr(S.STAT_EARNINGS), Format.rupees(earnings?.todayEarnings ?: 0), c.emerald, Modifier.weight(1f))
-            StatTile(tr(S.STAT_COD_HELD), Format.rupees(held), c.amber, Modifier.weight(1f))
-        }
-        if (earnings != null) {
-            Spacer(Modifier.height(16.dp))
-            StreakBar(earnings)
-        }
-    }
-}
-
-@Composable
-private fun StatTile(label: String, value: String, valueColor: Color, modifier: Modifier) {
-    val c = SandosTheme.colors
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(c.cardElevated)
-            .border(1.dp, c.hairline, RoundedCornerShape(16.dp))
-            .padding(horizontal = 10.dp, vertical = 12.dp),
-    ) {
-        Text(value, style = SandosTheme.numeric.medium, color = valueColor, maxLines = 1)
-        Spacer(Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun StreakBar(e: Earnings) {
-    val c = SandosTheme.colors
-    val target = e.streakTarget.coerceAtLeast(1)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(tr(S.ON_TIME_STREAK), style = MaterialTheme.typography.titleSmall, color = c.textPrimary, modifier = Modifier.weight(1f))
-        if (e.streakBonus > 0) {
-            SmallChip(
-                bi("Bonus ", "போனஸ் ") + Format.rupees(e.streakBonus),
-                c.emberSoft,
-                c.ember,
-            )
-        }
-    }
-    Spacer(Modifier.height(10.dp))
-    LinearProgressIndicator(
-        progress = { (e.onTimeStreak.toFloat() / target).coerceIn(0f, 1f) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(10.dp)
-            .clip(CircleShape),
-        color = c.ember,
-        trackColor = c.hairline,
-        strokeCap = StrokeCap.Round,
-        gapSize = 0.dp,
-        drawStopIndicator = {},
-    )
-    Spacer(Modifier.height(6.dp))
-    Text(
-        tr(S.STREAK_PROGRESS, e.onTimeStreak, target),
-        style = SandosTheme.numeric.small,
-        color = c.textSecondary,
-    )
-}
-
-// ---------------------------------------------------------------- KDS line
-
-@Composable
-private fun HomeKdsLine(order: RiderOrder) {
-    val c = SandosTheme.colors
-    when (order.kitchenStatus) {
-        KitchenStatus.READY -> {
-            val a = pulseAlpha()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).alpha(a).background(c.emerald, CircleShape))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    tr(S.KDS_READY),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = c.emerald,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.alpha(a),
-                )
-            }
-        }
-        KitchenStatus.PREPARING, KitchenStatus.PACKING -> {
-            val fallback = if (order.kitchenStatus == KitchenStatus.PACKING) S.KDS_PACKING else S.KDS_PREPARING
-            val base = order.kitchenStage ?: tr(fallback)
-            val text = order.kitchenEtaSec?.let { base + " · " + tr(S.KDS_READY_IN, Format.minutesCeil(it)) } ?: base
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).background(c.amber, CircleShape))
-                Spacer(Modifier.width(8.dp))
-                Text(text, style = MaterialTheme.typography.labelLarge, color = c.amber)
-            }
-        }
-        KitchenStatus.QUEUED -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).background(c.textMuted, CircleShape))
-            Spacer(Modifier.width(8.dp))
-            Text(tr(S.KDS_QUEUED), style = MaterialTheme.typography.labelLarge, color = c.textSecondary)
-        }
-    }
-}
-
-// ---------------------------------------------------------------- orders
-
-@Composable
-private fun AssignedOrderCard(order: RiderOrder, onOpen: () -> Unit) {
-    val c = SandosTheme.colors
-    HomeCard(container = c.emberSoft, border = c.ember.copy(alpha = 0.6f), onClick = onOpen) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(tr(S.ASSIGNED_ORDER), style = MaterialTheme.typography.labelLarge, color = c.ember)
-                Spacer(Modifier.height(2.dp))
-                Text(order.orderNumber, style = SandosTheme.numeric.large, color = c.textPrimary)
-            }
-            Text(Format.rupees(order.payout), style = SandosTheme.numeric.large, color = c.emerald)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            order.drop.area,
-            style = MaterialTheme.typography.titleMedium,
-            color = c.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                if (order.status == com.sandos.rider.data.api.OrderStatus.ASSIGNED ||
-                    order.status == com.sandos.rider.data.api.OrderStatus.AT_KITCHEN
-                ) {
-                    HomeKdsLine(order)
-                }
-            }
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = c.ember, modifier = Modifier.size(24.dp))
-        }
-    }
-}
-
-@Composable
-private fun OfferCard(offer: DispatchOffer, onAccept: () -> Unit) {
+private fun AvailableOfferCard(offer: DispatchOffer, onAccept: () -> Unit) {
     val c = SandosTheme.colors
     val order = offer.order
-    HomeCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    SandosSurfaceCard(color = c.card, padding = 14.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Column(Modifier.weight(1f)) {
-                Text(Format.rupees(order.payout), style = SandosTheme.numeric.large, color = c.emerald)
-                Spacer(Modifier.height(2.dp))
+                Text(order.drop.area, style = MaterialTheme.typography.titleMedium, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    Format.distance(order.distanceKm) + " · " + tr(S.OFFER_ITEMS, order.itemCount),
-                    style = SandosTheme.numeric.small,
+                    "${order.orderNumber} · ${Format.distance(order.distanceKm)} · ${order.items.sumOf { it.qty }} items",
+                    style = SandosTheme.numeric.micro,
                     color = c.textSecondary,
                 )
             }
-            if (order.isCod) {
-                SmallChip("COD " + Format.rupees(order.codAmount), c.amberSoft, c.amber)
-            } else {
-                SmallChip(tr(S.PREPAID), c.emeraldSoft, c.emerald)
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            order.branch.name + " → " + order.drop.area,
-            style = MaterialTheme.typography.titleSmall,
-            color = c.textPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (offer.pickupDistanceKm > 0.0) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                tr(S.OFFER_PICKUP_AWAY, Format.distance(offer.pickupDistanceKm)),
-                style = MaterialTheme.typography.bodySmall,
-                color = c.textMuted,
+            IntelligencePill(
+                text = Format.rupees(offer.payoutBreakdown?.guaranteedTotal ?: order.payout),
+                tint = c.emerald,
+                background = c.emeraldSoft,
             )
         }
-        Spacer(Modifier.height(10.dp))
-        HomeKdsLine(order)
-        Spacer(Modifier.height(14.dp))
-        Button(
+        EmberGradientButton(
+            text = "${tr(S.OFFER_ACCEPT)} · ${Format.rupees(offer.payoutBreakdown?.guaranteedTotal ?: order.payout)}",
+            height = 48.dp,
             onClick = onAccept,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.ember, contentColor = c.onEmber),
-        ) {
-            Text(tr(S.OFFER_ACCEPT), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-        }
-    }
-}
-
-// ---------------------------------------------------------------- idle states
-
-@Composable
-private fun OfflineIdle(busy: Boolean, onGoOnline: () -> Unit) {
-    val c = SandosTheme.colors
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier.size(132.dp).clip(CircleShape).background(c.cardElevated).border(1.dp, c.hairline, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.TwoWheeler, null, tint = c.textMuted, modifier = Modifier.size(64.dp))
-        }
-        Spacer(Modifier.height(18.dp))
-        Text(
-            tr(S.OFFLINE_HINT),
-            style = MaterialTheme.typography.bodyLarge,
-            color = c.textSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 24.dp),
-        )
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = onGoOnline,
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().height(60.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = c.ember, contentColor = c.onEmber),
-        ) {
-            Text(tr(S.GO_ONLINE), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-        }
-    }
-}
-
-@Composable
-private fun RadarIdle() {
-    val c = SandosTheme.colors
-    val t = rememberInfiniteTransition(label = "radar")
-    val phase = t.animateFloat(0f, 1f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "ring").value
-    val angle = t.animateFloat(0f, 360f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "sweep").value
-    val ember = c.ember
-    val hairline = c.hairline
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Canvas(Modifier.size(220.dp)) {
-            val r = size.minDimension / 2f
-            val center = Offset(size.width / 2f, size.height / 2f)
-            drawCircle(hairline, r, center, style = Stroke(1.dp.toPx()))
-            drawCircle(hairline, r * 0.66f, center, style = Stroke(1.dp.toPx()))
-            drawCircle(hairline, r * 0.33f, center, style = Stroke(1.dp.toPx()))
-            repeat(3) { i ->
-                val p = (phase + i / 3f) % 1f
-                drawCircle(ember.copy(alpha = (1f - p) * 0.55f), r * p, center, style = Stroke(2.dp.toPx()))
-            }
-            rotate(angle, center) {
-                drawCircle(
-                    brush = Brush.sweepGradient(listOf(Color.Transparent, ember.copy(alpha = 0.38f)), center),
-                    radius = r,
-                    center = center,
-                )
-            }
-            drawCircle(ember, 7.dp.toPx(), center)
-        }
-        Spacer(Modifier.height(16.dp))
-        Text(
-            tr(S.WAITING_FOR_ORDERS),
-            style = MaterialTheme.typography.titleMedium,
-            color = c.textSecondary,
-            textAlign = TextAlign.Center,
         )
     }
 }
 
-// ---------------------------------------------------------------- preview
+@Composable
+private fun DeliveredCelebrationRow(payout: Int, onDismiss: () -> Unit) {
+    val c = SandosTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.emeraldSoft)
+            .border(1.dp, c.emerald.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+            .clickable(onClick = onDismiss)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.CheckCircle, null, tint = c.emerald, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = tr(S.DELIVERED_EARNED, Format.rupees(payout)),
+            style = MaterialTheme.typography.titleSmall,
+            color = c.emerald,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(Icons.Rounded.Close, null, tint = c.textMuted, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun CompactBanner(text: String, icon: ImageVector, tint: Color, bg: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(1.dp, tint.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = SandosTheme.colors.textPrimary)
+    }
+}
+
+// ---------------------------------------------------------------- previews
 
 private fun previewBranch() = Branch("b1", "Sandos Thoraipakkam", "OMR", 12.94, 80.24, "9000000000", "sandos@upi")
 
@@ -682,24 +907,41 @@ private fun previewOrder(id: String, status: KitchenStatus, cod: Boolean) = Ride
     payout = 62,
 )
 
-@Preview(showBackground = true, heightDp = 1100)
+@Preview(showBackground = true, heightDp = 820)
 @Composable
-private fun RiderHomePreview() {
+private fun RiderHomeOfflinePreview() {
     SandosRiderTheme(darkTheme = true) {
-        RiderHomeScreen(
-            state = RiderUiState(
-                duty = DutyStatus.ONLINE,
-                rider = RiderProfile("r1", "Karthik", "9000000002", branch = previewBranch(), managerPhone = "9000000003"),
-                earnings = Earnings(todayTrips = 7, todayEarnings = 684, onTimeStreak = 6, streakTarget = 10, streakBonus = 100),
-                pendingSyncCount = 1,
-                available = listOf(
-                    DispatchOffer("o1", previewOrder("1042", KitchenStatus.READY, true), pickupDistanceKm = 0.8),
-                    DispatchOffer("o2", previewOrder("1043", KitchenStatus.PREPARING, false), pickupDistanceKm = 1.2),
-                    DispatchOffer("o3", previewOrder("1044", KitchenStatus.QUEUED, true)),
+        CompositionLocalProvider(LocalLang provides Lang.EN) {
+            RiderHomeScreen(
+                state = RiderUiState(
+                    duty = DutyStatus.OFFLINE,
+                    rider = RiderProfile("r1", "Karthik", "9000000002", branch = previewBranch(), managerPhone = "9000000003"),
+                    earnings = Earnings(todayTrips = 6, todayEarnings = 582, onTimeStreak = 6, streakTarget = 10, streakBonus = 150),
+                    kitchenPulse = KitchenReturnPulse("Sandos Thoraipakkam", 12.94, 80.24, 3, PickupChance.HIGH, "3 grilling", "3 grill"),
                 ),
-            ),
-            onAction = {},
-            onOpenActive = {},
-        )
+                onAction = {},
+                onOpenActive = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, heightDp = 820)
+@Composable
+private fun RiderHomeOnlinePreview() {
+    SandosRiderTheme(darkTheme = false) {
+        CompositionLocalProvider(LocalLang provides Lang.EN) {
+            RiderHomeScreen(
+                state = RiderUiState(
+                    duty = DutyStatus.ONLINE,
+                    darkMode = false,
+                    rider = RiderProfile("r1", "Karthik", "9000000002", branch = previewBranch(), managerPhone = "9000000003"),
+                    earnings = Earnings(todayTrips = 7, todayEarnings = 684, onTimeStreak = 7, streakTarget = 10, streakBonus = 150),
+                    kitchenPulse = KitchenReturnPulse("Sandos Thoraipakkam", 12.94, 80.24, 4, PickupChance.HIGH, "4 orders grilling · High pickup chance", "4 order grill"),
+                ),
+                onAction = {},
+                onOpenActive = {},
+            )
+        }
     }
 }

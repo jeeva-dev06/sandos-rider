@@ -16,8 +16,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -182,6 +187,7 @@ private fun LoggedInShell(
     ) {
     Scaffold(
         containerColor = SandosTheme.colors.canvas,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = { RiderBottomBar(tab, state.activeOrder != null) { tab = it } },
     ) { padding ->
@@ -193,12 +199,21 @@ private fun LoggedInShell(
                     onOpenActive = { tab = RiderTab.ACTIVE },
                 )
                 RiderTab.ACTIVE -> ActiveDeliveryScreen(state = state, onAction = guardedDispatch)
-                RiderTab.CASH -> CashVaultScreen(state = state, onAction = guardedDispatch)
-                RiderTab.EARNINGS -> EarningsScreen(state = state, onAction = guardedDispatch)
+                RiderTab.CASH -> CashVaultScreen(
+                    state = state,
+                    onAction = guardedDispatch,
+                    modifier = Modifier.statusBarsPadding(),
+                )
+                RiderTab.EARNINGS -> EarningsScreen(
+                    state = state,
+                    onAction = guardedDispatch,
+                    modifier = Modifier.statusBarsPadding(),
+                )
                 RiderTab.PROFILE -> RiderProfileScreen(
                     state = state,
                     health = health,
                     onAction = guardedDispatch,
+                    modifier = Modifier.statusBarsPadding(),
                     onFixPermission = { kind ->
                         when (kind) {
                             PermissionKind.LOCATION -> onlinePermissions.launch(onlinePermissionSet())
@@ -225,6 +240,8 @@ private fun LoggedInShell(
             secondsLeft = state.offerSecondsLeft,
             onAccept = { dispatch(RiderAction.AcceptOffer(offer.offerId)) },
             onDecline = { reason: RejectReason -> dispatch(RiderAction.DeclineOffer(offer.offerId, reason)) },
+            rainGloveMode = state.shift.rainGloveModeEnabled,
+            fuelRatePerKm = state.fuelRatePerKm,
         )
     }
 }
@@ -248,7 +265,9 @@ private fun shareStatement(context: Context, uri: String, title: String) {
 @Composable
 private fun RiderBottomBar(selected: RiderTab, hasActiveOrder: Boolean, onSelect: (RiderTab) -> Unit) {
     val c = SandosTheme.colors
-    NavigationBar(containerColor = c.card, tonalElevation = 0.dp) {
+    Column {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+        NavigationBar(containerColor = c.card, tonalElevation = 0.dp) {
         RiderTab.entries.forEach { tab ->
             val label = when (tab) {
                 RiderTab.HOME -> tr(S.TAB_HOME)
@@ -283,6 +302,7 @@ private fun RiderBottomBar(selected: RiderTab, hasActiveOrder: Boolean, onSelect
                     unselectedTextColor = c.textMuted,
                 ),
             )
+        }
         }
     }
 }

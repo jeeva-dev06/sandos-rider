@@ -9,11 +9,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,13 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sandos.rider.data.api.GeoPoint
@@ -60,7 +62,8 @@ import com.sandos.rider.ui.theme.SandosTheme
 import kotlinx.coroutines.delay
 
 /**
- * Navigate / call buttons plus a scrolling row of quick-chat presets for the customer.
+ * Compact 2-button Navigate / Call dock plus cleanly padded scrollable quick-chat pills
+ * with zero mid-word clipping.
  */
 @Composable
 fun RiderQuickCommBar(
@@ -70,7 +73,7 @@ fun RiderQuickCommBar(
     onQuickChat: (QuickChat) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = SandosTheme.colors
+    val c = SandosTheme.colors
     val context = LocalContext.current
     var sentChat by remember { mutableStateOf<QuickChat?>(null) }
 
@@ -81,56 +84,59 @@ fun RiderQuickCommBar(
         }
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EmberGradientButton(
+                text = tr(S.NAVIGATE),
+                icon = Icons.Rounded.Navigation,
+                height = 50.dp,
+                modifier = Modifier.weight(1f),
                 onClick = { launchNavigation(context, navTarget, navLabel) },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(56.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = colors.ember, contentColor = colors.onEmber),
-            ) {
-                Icon(Icons.Rounded.Navigation, null, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(tr(S.NAVIGATE), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-            }
+            )
             OutlinedButton(
                 onClick = { customerPhone?.let { launchDialer(context, it) } },
                 enabled = !customerPhone.isNullOrBlank(),
                 modifier = Modifier
                     .weight(1f)
-                    .height(56.dp),
-                shape = RoundedCornerShape(18.dp),
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, if (customerPhone.isNullOrBlank()) colors.hairline else colors.ember),
+                    .height(50.dp),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, if (customerPhone.isNullOrBlank()) c.hairline else c.ember.copy(alpha = 0.65f)),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = colors.ember,
-                    disabledContentColor = colors.textMuted,
+                    containerColor = c.card,
+                    contentColor = c.ember,
+                    disabledContentColor = c.textMuted,
                 ),
             ) {
-                Icon(Icons.Rounded.Call, null, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(tr(S.CALL_CUSTOMER), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Icon(Icons.Rounded.Call, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = tr(S.CALL_CUSTOMER),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             items(QuickChat.entries.toList(), key = { it.name }) { chat ->
                 val sent = sentChat == chat
                 Row(
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .clip(CircleShape)
-                        .background(if (sent) colors.emeraldSoft else colors.card)
-                        .border(1.dp, if (sent) colors.emerald else colors.hairline, CircleShape)
+                        .heightIn(min = 40.dp)
+                        .clip(RiderPillShape)
+                        .background(if (sent) c.emeraldSoft else c.cardElevated)
+                        .border(1.dp, if (sent) c.emerald else c.hairline, RiderPillShape)
                         .clickable {
                             sentChat = chat
                             onQuickChat(chat)
                         }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AnimatedVisibility(
@@ -139,14 +145,15 @@ fun RiderQuickCommBar(
                         exit = scaleOut() + fadeOut(),
                     ) {
                         Row {
-                            Icon(Icons.Rounded.Check, null, tint = colors.emerald, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.Check, null, tint = c.emerald, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
                         }
                     }
                     Text(
                         text = tr(chat.key),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (sent) colors.emerald else colors.textPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (sent) c.emerald else c.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                 }
@@ -155,7 +162,7 @@ fun RiderQuickCommBar(
     }
 }
 
-private fun launchNavigation(context: Context, target: GeoPoint, label: String) {
+internal fun launchNavigation(context: Context, target: GeoPoint, label: String) {
     val lat = target.lat
     val lng = target.lng
     val mapsIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$lat,$lng&mode=d"))
@@ -169,7 +176,7 @@ private fun launchNavigation(context: Context, target: GeoPoint, label: String) 
         try {
             context.startActivity(geoIntent)
         } catch (ignored: ActivityNotFoundException) {
-            // No navigation app installed; nothing more to do.
+            // No navigation app installed.
         }
     }
 }
@@ -183,7 +190,7 @@ private fun launchDialer(context: Context, phone: String) {
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF100F0E, widthDp = 380)
+@Preview(showBackground = true, backgroundColor = 0xFF090A0D, widthDp = 380)
 @Composable
 private fun RiderQuickCommBarPreview() {
     SandosRiderTheme {

@@ -252,8 +252,8 @@ fun PinDeliverySheet(
                 colors = ButtonDefaults.buttonColors(
                     containerColor = c.ember,
                     contentColor = c.onEmber,
-                    disabledContainerColor = c.cardElevated,
-                    disabledContentColor = c.textMuted,
+                    disabledContainerColor = c.disabledSurface,
+                    disabledContentColor = c.disabledContent,
                 ),
             ) {
                 Text(
