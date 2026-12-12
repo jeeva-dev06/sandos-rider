@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -36,6 +37,18 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             prefs[KEY_DARK_MODE] = next.darkMode
             prefs[KEY_DEMO_MODE] = next.demoMode
             prefs[KEY_SERVER_URL] = next.serverUrl.trim()
+            prefs[KEY_HEADING_HOME] = next.headingHomeEnabled
+            prefs[KEY_HOME_AREA] = next.homeAreaName.trim()
+            if (next.homeLat != null && next.homeLng != null) {
+                prefs[KEY_HOME_LAT] = next.homeLat
+                prefs[KEY_HOME_LNG] = next.homeLng
+            } else {
+                prefs.remove(KEY_HOME_LAT)
+                prefs.remove(KEY_HOME_LNG)
+            }
+            prefs[KEY_RAIN_GLOVE] = next.rainGloveMode
+            prefs[KEY_VOICE_CUES] = next.voiceCues
+            prefs[KEY_FUEL_RATE] = next.fuelRatePerKm
         }
     }
 
@@ -46,6 +59,13 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             darkMode = this[KEY_DARK_MODE] ?: defaults.darkMode,
             demoMode = this[KEY_DEMO_MODE] ?: defaults.demoMode,
             serverUrl = this[KEY_SERVER_URL] ?: defaults.serverUrl,
+            headingHomeEnabled = this[KEY_HEADING_HOME] ?: defaults.headingHomeEnabled,
+            homeAreaName = this[KEY_HOME_AREA] ?: defaults.homeAreaName,
+            homeLat = this[KEY_HOME_LAT],
+            homeLng = this[KEY_HOME_LNG],
+            rainGloveMode = this[KEY_RAIN_GLOVE] ?: defaults.rainGloveMode,
+            voiceCues = this[KEY_VOICE_CUES] ?: defaults.voiceCues,
+            fuelRatePerKm = this[KEY_FUEL_RATE] ?: defaults.fuelRatePerKm,
         )
     }
 
@@ -54,5 +74,12 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val KEY_DARK_MODE = booleanPreferencesKey("dark_mode")
         val KEY_DEMO_MODE = booleanPreferencesKey("demo_mode")
         val KEY_SERVER_URL = stringPreferencesKey("server_url")
+        val KEY_HEADING_HOME = booleanPreferencesKey("heading_home")
+        val KEY_HOME_AREA = stringPreferencesKey("home_area")
+        val KEY_HOME_LAT = doublePreferencesKey("home_lat")
+        val KEY_HOME_LNG = doublePreferencesKey("home_lng")
+        val KEY_RAIN_GLOVE = booleanPreferencesKey("rain_glove_mode")
+        val KEY_VOICE_CUES = booleanPreferencesKey("voice_cues")
+        val KEY_FUEL_RATE = doublePreferencesKey("fuel_rate_per_km")
     }
 }

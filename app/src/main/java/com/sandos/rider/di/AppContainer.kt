@@ -7,10 +7,15 @@ import androidx.core.content.ContextCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
 import com.sandos.rider.BuildConfig
+import com.sandos.rider.audio.RiderVoiceAnnouncer
+import com.sandos.rider.audio.VoiceAnnouncer
 import com.sandos.rider.data.api.DemoRiderRepository
+import com.sandos.rider.data.api.DemoScenario
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.RemoteRiderRepository
 import com.sandos.rider.data.api.RiderRepository
+import com.sandos.rider.data.api.RiderError
+import com.sandos.rider.data.api.RiderResult
 import com.sandos.rider.data.auth.EncryptedTokenStore
 import com.sandos.rider.data.auth.TokenStore
 import com.sandos.rider.data.net.AndroidConnectivityObserver
@@ -26,6 +31,8 @@ import com.sandos.rider.data.prefs.DataStoreSettingsRepository
 import com.sandos.rider.data.prefs.SettingsRepository
 import com.sandos.rider.location.RiderLocationService
 import com.sandos.rider.location.TrackingController
+import com.sandos.rider.pdf.MonthlyEarningsPdfGenerator
+import com.sandos.rider.pdf.StatementExporter
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -65,7 +72,10 @@ class AppContainer(context: Context) {
     /** Emits when the backend rejects the refresh token; the UI should log out. */
     val sessionExpired: SharedFlow<Unit> = _sessionExpired.asSharedFlow()
 
-    private val demoRepository: DemoRiderRepository by lazy { DemoRiderRepository(appScope) }
+    private val demoRepository: DemoRiderRepository by lazy {
+        // The stakeholder demo opens with the v1.1 two-order corridor batch.
+        DemoRiderRepository(appScope, scenario = DemoScenario.CORRIDOR_BATCH)
+    }
 
     private var remoteRepository: Pair<String, RemoteRiderRepository>? = null
 
@@ -82,6 +92,12 @@ class AppContainer(context: Context) {
         .distinctUntilChanged()
         .map { repositoryFor(it) }
         .stateIn(appScope, SharingStarted.Eagerly, repositoryFor(BackendKey.of(initialSettings)))
+
+    /** Monthly statement PDFs, shared through the non-exported statements FileProvider (cache/statements/ only). */
+    val statementExporter: StatementExporter by lazy { MonthlyEarningsPdfGenerator(appContext) }
+
+    /** One TextToSpeech-backed announcer per view-model; released in onCleared. */
+    fun newVoiceAnnouncer(): VoiceAnnouncer = RiderVoiceAnnouncer(appContext)
 
     val offlineQueue: OfflineActionQueue = OfflineActionQueue(File(appContext.filesDir, "offline_actions.json"))
 
@@ -104,6 +120,14 @@ class AppContainer(context: Context) {
                 QueuedActionType.PICKED_UP -> repo.pickup(action.orderId, action.toPickupRequest())
                 QueuedActionType.ARRIVED -> repo.arrived(action.orderId, action.toArrivedRequest())
                 QueuedActionType.DELIVERED -> repo.deliver(action.orderId, action.toDeliverRequest())
+                QueuedActionType.UNREACHABLE_CLOSED -> {
+                    val audit = action.unreachableAudit
+                    if (audit == null) {
+                        RiderResult.Failure(RiderError.Rejected("Missing unreachable audit"))
+                    } else {
+                        repo.closeUnreachable(action.orderId, audit)
+                    }
+                }
             }.toFlushOutcome()
         }
     }

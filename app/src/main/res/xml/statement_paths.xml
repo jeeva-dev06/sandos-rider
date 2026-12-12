@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monthly statement PDFs only: the FileProvider can serve nothing outside cache/statements/. -->
+<paths>
+    <cache-path name="statements" path="statements/" />
+</paths>

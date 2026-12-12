@@ -133,6 +133,12 @@ fun RiderProfileScreen(
             }
         }
 
+        ProfileCard {
+            ToggleRow(tr(S.VOICE_CUES), state.shift.voiceCuesEnabled) { onAction(RiderAction.SetVoiceCues(it)) }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.hairline))
+            ToggleRow(tr(S.RAIN_GLOVE_MODE), state.shift.rainGloveModeEnabled) { onAction(RiderAction.SetRainGloveMode(it)) }
+        }
+
         if (rider != null && rider.managerPhone.isNotBlank()) {
             ProfileCard {
                 Row(
@@ -418,5 +424,22 @@ private fun ProfilePreviewDaylightTamil() {
                 onFixPermission = {},
             )
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium,
+            color = SandosTheme.colors.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = onChange, colors = switchColors())
     }
 }

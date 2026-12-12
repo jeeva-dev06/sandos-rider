@@ -71,5 +71,16 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- Shares monthly earnings statements only; not exported, scoped to cache/statements/. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.statements"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/statement_paths" />
+        </provider>
+
     </application>
 </manifest>

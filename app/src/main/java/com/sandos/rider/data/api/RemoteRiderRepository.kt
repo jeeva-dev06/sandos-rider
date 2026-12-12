@@ -92,6 +92,53 @@ class RemoteRiderRepository(
     override suspend fun earnings(): RiderResult<Earnings> =
         safeCall { api.earnings() }
 
+    // ------------------------------------------------------------ v1.1 (backend v4.4)
+
+    override suspend fun acceptBatch(offer: DispatchOffer): RiderResult<List<RiderOrder>> =
+        if (offer.isBatch) safeCall { api.acceptBatch(offer.offerId) } else super.acceptBatch(offer)
+
+    override suspend fun arrivedAtKitchen(orderId: String, request: KitchenArrivalRequest): RiderResult<RiderOrder> =
+        safeCall { api.arrivedAtKitchen(orderId, request) }
+
+    override suspend fun gateNotes(buildingKey: String): RiderResult<List<GateNote>> =
+        safeCall { api.gateNotes(buildingKey) }
+
+    override suspend fun submitGateNote(submit: GateNoteSubmit): RiderResult<GateNote> =
+        safeCall { api.submitGateNote(submit) }
+
+    override suspend fun closeUnreachable(orderId: String, audit: UnreachableAudit): RiderResult<RiderOrder> =
+        safeCall { api.closeUnreachable(orderId, audit) }
+
+    override suspend fun escalate(request: ManagerEscalationRequest): RiderResult<ManagerEscalationStatus> =
+        safeCall { api.escalate(request) }
+
+    override suspend fun sos(request: SosAlertRequest): RiderResult<Unit> =
+        safeCall(Unit) { api.sos(request) }
+
+    override suspend fun requestRelay(request: BreakdownRelayRequest): RiderResult<RelayHandover> =
+        safeCall { api.requestRelay(request.orderId, request) }
+
+    override suspend fun relayStatus(relayId: String): RiderResult<RelayHandover> =
+        safeCall { api.relayStatus(relayId) }
+
+    override suspend fun confirmRelay(relayId: String, handoverCode: String): RiderResult<RelayHandover> =
+        safeCall { api.confirmRelay(relayId, RelayConfirmRequest(handoverCode)) }
+
+    override suspend fun startBreak(request: BreakRequest): RiderResult<BreakStatus> =
+        safeCall { api.startBreak(request) }
+
+    override suspend fun endBreak(): RiderResult<BreakStatus> =
+        safeCall { api.endBreak() }
+
+    override suspend fun setHeadingHome(request: HeadingHomeRequest): RiderResult<Unit> =
+        safeCall(Unit) { api.headingHome(request) }
+
+    override suspend fun kitchenPulse(): RiderResult<KitchenReturnPulse> =
+        safeCall { api.kitchenPulse() }
+
+    override suspend fun monthlyStatement(month: String): RiderResult<MonthlyStatement> =
+        safeCall { api.monthlyStatement(month) }
+
     /** Stops the realtime socket and drops idle connections, e.g. when the app switches to another repository. */
     fun close() {
         repositoryScope.cancel()

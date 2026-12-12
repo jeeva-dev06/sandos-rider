@@ -11,6 +11,15 @@ data class AppSettings(
     val demoMode: Boolean = false,
     /** Empty = use BuildConfig.DEFAULT_API_URL. */
     val serverUrl: String = "",
+    // ---- v1.1 shift preferences (persisted across launches)
+    val headingHomeEnabled: Boolean = false,
+    val homeAreaName: String = "",
+    val homeLat: Double? = null,
+    val homeLng: Double? = null,
+    val rainGloveMode: Boolean = false,
+    val voiceCues: Boolean = true,
+    /** Editable fuel cost used for Net Take-Home Profit (₹ per km). */
+    val fuelRatePerKm: Double = 2.5,
 )
 
 /** Persisted app preferences (DataStore in the app, in-memory in tests/previews). */

@@ -158,6 +158,14 @@ data class RiderOrder(
     @SerialName("promised_by") val promisedBy: Long = 0,
     @SerialName("picked_up_at") val pickedUpAt: Long? = null,
     @SerialName("delivered_at") val deliveredAt: Long? = null,
+    // ---- v1.1 (all optional, backwards compatible)
+    /** When the rider reached the kitchen counter; starts the wait-pay clock. */
+    @SerialName("arrived_at_kitchen_at") val arrivedAtKitchenAt: Long? = null,
+    @SerialName("batch_id") val batchId: String? = null,
+    @SerialName("bag_color") val bagColor: BagColorTag? = null,
+    /** Stable building identifier used to look up verified Gate Notes. */
+    @SerialName("building_key") val buildingKey: String? = null,
+    @SerialName("payout_breakdown") val payoutBreakdown: PayoutBreakdown? = null,
 ) {
     val itemCount: Int get() = items.sumOf { it.qty }
     val isCod: Boolean get() = paymentMode == PaymentMode.COD
@@ -169,7 +177,14 @@ data class DispatchOffer(
     val order: RiderOrder,
     @SerialName("expires_in_sec") val expiresInSec: Int = 30,
     @SerialName("pickup_distance_km") val pickupDistanceKm: Double = 0.0,
-)
+    /** Upfront, guaranteed payout for the whole offer (single order or corridor batch). */
+    @SerialName("payout_breakdown") val payoutBreakdown: PayoutBreakdown? = null,
+    /** Two same-corridor orders offered together. Empty for a single order; [order] is always slot 1. */
+    val batch: List<BatchedOrderSlot> = emptyList(),
+) {
+    val isBatch: Boolean get() = batch.size > 1
+    val allOrders: List<RiderOrder> get() = if (batch.isEmpty()) listOf(order) else batch.sortedBy { it.dropSequence }.map { it.order }
+}
 
 @Serializable
 data class RejectRequest(val reason: RejectReason)
@@ -203,6 +218,8 @@ data class DeliverRequest(
     val lat: Double? = null,
     val lng: Double? = null,
     @SerialName("at") val atEpochMs: Long,
+    /** v1.1: wait-pay the rider accrued at the counter (server recomputes and is authoritative). */
+    @SerialName("wait_pay") val waitPay: Int = 0,
 )
 
 @Serializable
@@ -306,6 +323,12 @@ data class Earnings(
     val week: List<DayEarning> = emptyList(),
     val incentives: List<Incentive> = emptyList(),
     val trips: List<TripRecord> = emptyList(),
+    // ---- v1.1
+    @SerialName("km_ridden_today") val kmRiddenToday: Double = 0.0,
+    @SerialName("km_ridden_week") val kmRiddenWeek: Double = 0.0,
+    @SerialName("online_minutes_today") val onlineMinutesToday: Int = 0,
+    @SerialName("online_minutes_week") val onlineMinutesWeek: Int = 0,
+    @SerialName("today_wait_pay") val todayWaitPay: Int = 0,
 )
 
 // ---------------------------------------------------------------- realtime (/ws/rider)
@@ -355,3 +378,243 @@ inline fun <T> RiderResult<T>.onSuccess(block: (T) -> Unit): RiderResult<T> {
 }
 
 fun <T> RiderResult<T>.getOrNull(): T? = (this as? RiderResult.Success)?.data
+
+// =====================================================================================
+// v1.1 — rider-first enhancements (backend v4.4). All additive.
+// =====================================================================================
+
+@Serializable
+enum class BagColorTag { ORANGE, TEAL }
+
+@Serializable
+enum class GateTag { SECURITY_ID, KEYCARD_LIFT, BACK_GATE, CALL_AT_GATE }
+
+@Serializable
+enum class UnreachableResolution { RETURN_TO_BRANCH, SAFE_DROP_AT_GATE }
+
+@Serializable
+enum class EscalationReason { LONG_COUNTER_WAIT, WRONG_CUSTOMER_PIN, PAYMENT_DISPUTE, CUSTOMER_UNREACHABLE, ADDRESS_ISSUE, SAFETY_CONCERN }
+
+@Serializable
+enum class EscalationState { SENT, ACKNOWLEDGED, RESOLVED }
+
+@Serializable
+enum class BreakdownReason { FLAT_TIRE, ENGINE_ISSUE, RAIN_FLOOD, ACCIDENT }
+
+@Serializable
+enum class RelayStatus { ACTIVE, REQUESTING_RELAY, RELAY_ASSIGNED, HANDED_OVER, CANCELLED }
+
+@Serializable
+enum class BreakReason { FUEL, WATER, PRAYER, REST }
+
+@Serializable
+enum class PickupChance { HIGH, MEDIUM, LOW }
+
+/** Upfront, itemised, guaranteed payout. Wait-pay accrues ₹[waitRatePerMin]/min after [waitThresholdMins]. */
+@Serializable
+data class PayoutBreakdown(
+    @SerialName("base_pay") val basePay: Int,
+    @SerialName("distance_pay") val distancePay: Int,
+    @SerialName("wait_pay") val waitPay: Int = 0,
+    @SerialName("rain_bonus") val rainBonus: Int = 0,
+    @SerialName("peak_bonus") val peakBonus: Int = 0,
+    val tip: Int = 0,
+    @SerialName("guaranteed_total") val guaranteedTotal: Int,
+    @SerialName("distance_km") val distanceKm: Double,
+    @SerialName("wait_rate_per_min") val waitRatePerMin: Int = 2,
+    @SerialName("wait_threshold_mins") val waitThresholdMins: Int = 7,
+) {
+    val itemizedTotal: Int get() = basePay + distancePay + waitPay + rainBonus + peakBonus + tip
+}
+
+/** One order inside a 2-order same-corridor batch. */
+@Serializable
+data class BatchedOrderSlot(
+    val order: RiderOrder,
+    @SerialName("bag_color_tag") val bagColorTag: BagColorTag,
+    @SerialName("bag_label") val bagLabel: String,
+    @SerialName("drop_sequence") val dropSequence: Int,
+    @SerialName("corridor_name") val corridorName: String,
+)
+
+@Serializable
+data class KitchenArrivalRequest(
+    @SerialName("client_event_id") val clientEventId: String,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    @SerialName("at") val atEpochMs: Long,
+)
+
+/** Rider-verified building delivery tip ("Use Back Gate 2 · Security checks ID"). */
+@Serializable
+data class GateNote(
+    val id: String,
+    @SerialName("building_key") val buildingKey: String,
+    @SerialName("building_name") val buildingName: String,
+    @SerialName("actual_gate_lat") val actualGateLat: Double,
+    @SerialName("actual_gate_lng") val actualGateLng: Double,
+    val tags: List<GateTag> = emptyList(),
+    val note: String = "",
+    @SerialName("note_ta") val noteTa: String = "",
+    @SerialName("verified_by_count") val verifiedByCount: Int = 0,
+    @SerialName("updated_at") val updatedAtEpochMs: Long = 0,
+)
+
+@Serializable
+data class GateNoteSubmit(
+    @SerialName("building_key") val buildingKey: String,
+    @SerialName("building_name") val buildingName: String,
+    @SerialName("actual_gate_lat") val actualGateLat: Double,
+    @SerialName("actual_gate_lng") val actualGateLng: Double,
+    val tags: List<GateTag>,
+    val note: String = "",
+    @SerialName("order_id") val orderId: String? = null,
+)
+
+/** Immutable evidence that the 5-minute customer-unreachable protocol was followed. */
+@Serializable
+data class UnreachableAudit(
+    @SerialName("order_id") val orderId: String,
+    @SerialName("started_at") val startedAtEpochMs: Long,
+    @SerialName("call_attempts_count") val callAttemptsCount: Int,
+    @SerialName("call_attempts_at") val callAttemptsAtEpochMs: List<Long> = emptyList(),
+    @SerialName("ping_sent_at") val pingSentAtEpochMs: Long? = null,
+    @SerialName("gate_photo_uri") val gatePhotoUri: String? = null,
+    @SerialName("gate_lat") val gateLat: Double? = null,
+    @SerialName("gate_lng") val gateLng: Double? = null,
+    @SerialName("eligible_for_penalty_free_close") val eligibleForPenaltyFreeClose: Boolean,
+    val resolution: UnreachableResolution? = null,
+    @SerialName("closed_at") val closedAtEpochMs: Long? = null,
+    @SerialName("client_event_id") val clientEventId: String = "",
+)
+
+@Serializable
+data class ManagerEscalationRequest(
+    @SerialName("order_id") val orderId: String? = null,
+    val reason: EscalationReason,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    @SerialName("branch_manager_phone") val branchManagerPhone: String = "",
+    @SerialName("client_event_id") val clientEventId: String,
+)
+
+@Serializable
+data class ManagerEscalationStatus(
+    @SerialName("ticket_id") val ticketId: String,
+    @SerialName("order_id") val orderId: String? = null,
+    val reason: EscalationReason,
+    val state: EscalationState = EscalationState.SENT,
+    @SerialName("acknowledged_by") val acknowledgedBy: String? = null,
+    @SerialName("created_at") val createdAtEpochMs: Long = 0,
+)
+
+/** Smart SOS: live location shared to the branch manager and the rider's emergency contact. */
+@Serializable
+data class SosAlertRequest(
+    val lat: Double? = null,
+    val lng: Double? = null,
+    @SerialName("order_id") val orderId: String? = null,
+    @SerialName("client_event_id") val clientEventId: String,
+)
+
+@Serializable
+data class BreakdownRelayRequest(
+    @SerialName("order_id") val orderId: String,
+    @SerialName("order_ids") val orderIds: List<String> = emptyList(),
+    val reason: BreakdownReason,
+    @SerialName("rider_lat") val riderLat: Double? = null,
+    @SerialName("rider_lng") val riderLng: Double? = null,
+    @SerialName("client_event_id") val clientEventId: String,
+)
+
+@Serializable
+data class RelayHandover(
+    @SerialName("relay_id") val relayId: String,
+    @SerialName("order_id") val orderId: String,
+    @SerialName("order_ids") val orderIds: List<String> = emptyList(),
+    val reason: BreakdownReason,
+    @SerialName("handover_code") val handoverCode: String,
+    @SerialName("incoming_rider_name") val incomingRiderName: String? = null,
+    @SerialName("incoming_rider_phone") val incomingRiderPhone: String? = null,
+    @SerialName("incoming_rider_eta_mins") val incomingRiderEtaMins: Int? = null,
+    val status: RelayStatus,
+)
+
+@Serializable
+data class RelayConfirmRequest(@SerialName("handover_code") val handoverCode: String)
+
+/** Shift controls; persisted locally, break state mirrored to the backend. */
+@Serializable
+data class ShiftControlsState(
+    @SerialName("is_on_break") val isOnBreak: Boolean = false,
+    @SerialName("break_ends_at") val breakEndsAtEpochMs: Long? = null,
+    @SerialName("break_reason") val breakReason: BreakReason? = null,
+    @SerialName("breaks_used_today") val breaksUsedToday: Int = 0,
+    @SerialName("heading_home_enabled") val headingHomeEnabled: Boolean = false,
+    @SerialName("home_area_name") val homeAreaName: String = "",
+    @SerialName("home_lat") val homeLat: Double? = null,
+    @SerialName("home_lng") val homeLng: Double? = null,
+    @SerialName("rain_glove_mode_enabled") val rainGloveModeEnabled: Boolean = false,
+    @SerialName("voice_cues_enabled") val voiceCuesEnabled: Boolean = true,
+)
+
+@Serializable
+data class BreakRequest(val reason: BreakReason, val minutes: Int = 15)
+
+@Serializable
+data class BreakStatus(
+    @SerialName("is_on_break") val isOnBreak: Boolean,
+    @SerialName("break_ends_at") val breakEndsAtEpochMs: Long? = null,
+    val reason: BreakReason? = null,
+    @SerialName("breaks_used_today") val breaksUsedToday: Int = 0,
+)
+
+@Serializable
+data class HeadingHomeRequest(
+    val enabled: Boolean,
+    @SerialName("area_name") val areaName: String = "",
+    @SerialName("home_lat") val homeLat: Double? = null,
+    @SerialName("home_lng") val homeLng: Double? = null,
+)
+
+/** Live kitchen demand so idle riders know whether heading back to the branch pays off. */
+@Serializable
+data class KitchenReturnPulse(
+    @SerialName("branch_name") val branchName: String,
+    @SerialName("branch_lat") val branchLat: Double,
+    @SerialName("branch_lng") val branchLng: Double,
+    @SerialName("grilling_orders_count") val grillingOrdersCount: Int,
+    @SerialName("expected_pickup_chance") val expectedPickupChance: PickupChance,
+    @SerialName("message_en") val messageEn: String,
+    @SerialName("message_ta") val messageTa: String,
+    @SerialName("updated_at") val updatedAtEpochMs: Long = 0,
+)
+
+@Serializable
+data class FuelProfitConfig(
+    @SerialName("fuel_rate_per_km") val fuelRatePerKm: Double = 2.5,
+    @SerialName("km_ridden_today") val kmRiddenToday: Double = 0.0,
+)
+
+/** Bank / loan-ready monthly earnings & attendance statement. */
+@Serializable
+data class MonthlyStatement(
+    @SerialName("rider_id") val riderId: String,
+    @SerialName("rider_name") val riderName: String,
+    @SerialName("branch_name") val branchName: String,
+    @SerialName("month_label") val monthLabel: String,
+    @SerialName("days_worked") val daysWorked: Int,
+    @SerialName("total_trips") val totalTrips: Int,
+    @SerialName("base_pay") val basePay: Int,
+    @SerialName("distance_pay") val distancePay: Int,
+    @SerialName("total_wait_pay") val totalWaitPay: Int,
+    @SerialName("total_tips") val totalTips: Int,
+    val bonuses: Int = 0,
+    @SerialName("gross_earnings") val grossEarnings: Int,
+    @SerialName("km_ridden") val kmRidden: Double,
+    @SerialName("fuel_rate_per_km") val fuelRatePerKm: Double = 2.5,
+    @SerialName("estimated_fuel_cost") val estimatedFuelCost: Int,
+    @SerialName("net_take_home") val netTakeHome: Int,
+    @SerialName("on_time_rate_pct") val onTimeRatePct: Int = 0,
+    @SerialName("generated_at") val generatedAtEpochMs: Long = 0,
+)

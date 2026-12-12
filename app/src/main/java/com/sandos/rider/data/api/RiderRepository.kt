@@ -15,6 +15,17 @@ import kotlinx.coroutines.flow.Flow
  *  POST /api/v1/rider/orders/{id}/deliver   POST /api/v1/rider/orders/{id}/message
  *  POST /api/v1/rider/location              GET  /api/v1/rider/cash-shift        GET /api/v1/rider/earnings
  *  WS   /ws/rider?token=<access>            (RiderEvent JSON, discriminator "type")
+ *
+ * v1.1 (backend v4.4):
+ *  POST /api/v1/rider/offers/{offerId}/accept-batch     POST /api/v1/rider/orders/{id}/at-kitchen
+ *  GET  /api/v1/rider/gate-notes?building_key=          POST /api/v1/rider/gate-notes
+ *  POST /api/v1/rider/orders/{id}/unreachable           POST /api/v1/rider/escalations     POST /api/v1/rider/sos
+ *  POST /api/v1/rider/orders/{id}/relay                 GET  /api/v1/rider/relays/{relayId}
+ *  POST /api/v1/rider/relays/{relayId}/handover         POST /api/v1/rider/break           POST /api/v1/rider/break/end
+ *  POST /api/v1/rider/heading-home                      GET  /api/v1/rider/kitchen-pulse
+ *  GET  /api/v1/rider/statements/monthly?month=YYYY-MM
+ *
+ * v1.1 members have default bodies (reported as unsupported) so older implementations keep compiling.
  */
 interface RiderRepository {
     val isDemo: Boolean
@@ -41,4 +52,31 @@ interface RiderRepository {
     suspend fun sendLocation(ping: LocationPing): RiderResult<Unit>
     suspend fun cashShift(): RiderResult<CashShift>
     suspend fun earnings(): RiderResult<Earnings>
+
+    // ---------------------------------------------------------------- v1.1
+
+    /** Accepts every order of a (possibly batched) offer. Single-order offers fall back to [accept]. */
+    suspend fun acceptBatch(offer: DispatchOffer): RiderResult<List<RiderOrder>> =
+        when (val r = accept(offer.order.id)) {
+            is RiderResult.Success -> RiderResult.Success(listOf(r.data))
+            is RiderResult.Failure -> r
+        }
+
+    suspend fun arrivedAtKitchen(orderId: String, request: KitchenArrivalRequest): RiderResult<RiderOrder> = unsupported()
+    suspend fun gateNotes(buildingKey: String): RiderResult<List<GateNote>> = RiderResult.Success(emptyList())
+    suspend fun submitGateNote(submit: GateNoteSubmit): RiderResult<GateNote> = unsupported()
+    suspend fun closeUnreachable(orderId: String, audit: UnreachableAudit): RiderResult<RiderOrder> = unsupported()
+    suspend fun escalate(request: ManagerEscalationRequest): RiderResult<ManagerEscalationStatus> = unsupported()
+    suspend fun sos(request: SosAlertRequest): RiderResult<Unit> = unsupported()
+    suspend fun requestRelay(request: BreakdownRelayRequest): RiderResult<RelayHandover> = unsupported()
+    suspend fun relayStatus(relayId: String): RiderResult<RelayHandover> = unsupported()
+    suspend fun confirmRelay(relayId: String, handoverCode: String): RiderResult<RelayHandover> = unsupported()
+    suspend fun startBreak(request: BreakRequest): RiderResult<BreakStatus> = unsupported()
+    suspend fun endBreak(): RiderResult<BreakStatus> = unsupported()
+    suspend fun setHeadingHome(request: HeadingHomeRequest): RiderResult<Unit> = unsupported()
+    suspend fun kitchenPulse(): RiderResult<KitchenReturnPulse> = unsupported()
+    suspend fun monthlyStatement(month: String): RiderResult<MonthlyStatement> = unsupported()
 }
+
+private fun unsupported(): RiderResult<Nothing> =
+    RiderResult.Failure(RiderError.Http(501, "Not supported by this server"))

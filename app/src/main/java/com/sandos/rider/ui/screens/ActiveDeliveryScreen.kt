@@ -37,6 +37,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.HeadsetMic
+import androidx.compose.material.icons.rounded.PersonOff
+import androidx.compose.material3.OutlinedButton
+import com.sandos.rider.data.api.BagColorTag
+import com.sandos.rider.data.api.RelayStatus
+import com.sandos.rider.ui.components.BatchedDeliveryTimelineCard
+import com.sandos.rider.ui.components.BreakdownRelaySheet
+import com.sandos.rider.ui.components.GateNoteCard
+import com.sandos.rider.ui.components.GateNotesSheet
+import com.sandos.rider.ui.components.ManagerEscalationSheet
+import com.sandos.rider.ui.components.UnreachableProtocolSheet
+import com.sandos.rider.ui.components.bagColorOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -102,7 +118,23 @@ fun ActiveDeliveryScreen(
     val c = SandosTheme.colors
     val order = state.activeOrder
     val delivery = state.delivery
+    var gateSheetOpen by remember { mutableStateOf(false) }
+    var helpSheetOpen by remember { mutableStateOf(false) }
+    var relaySheetOpen by remember { mutableStateOf(false) }
+    val relay = state.relay
+    val relayLive = relay != null && (relay.status == RelayStatus.REQUESTING_RELAY || relay.status == RelayStatus.RELAY_ASSIGNED)
     if (order == null || delivery == null) {
+        // A finished bag relay still shows its success state until dismissed.
+        if (relay?.status == RelayStatus.HANDED_OVER) {
+            BreakdownRelaySheet(
+                relay = relay,
+                hasActiveOrder = false,
+                sosSentAtMs = state.sosSentAtMs,
+                managerPhone = state.rider?.managerPhone.orEmpty(),
+                onAction = onAction,
+                onDismiss = { onAction(RiderAction.DismissRelay) },
+            )
+        }
         Column(
             modifier = modifier.fillMaxSize().background(c.canvas).padding(32.dp),
             verticalArrangement = Arrangement.Center,
@@ -126,10 +158,13 @@ fun ActiveDeliveryScreen(
     }
 
     val status = delivery.status
+    val batch = state.batch
+    val focusedSlot = batch?.slot(order.id)
+    val bagColorOk = batch == null || !batch.isBatched || focusedSlot?.bagColorVerified != false
     val preKitchenExit = status == OrderStatus.ASSIGNED || status == OrderStatus.AT_KITCHEN
     val slide: SlideConfig? = when (status) {
         OrderStatus.ASSIGNED -> SlideConfig(S.SLIDE_REACHED_COUNTER, RiderAction.ReachedKitchen, true)
-        OrderStatus.AT_KITCHEN -> SlideConfig(S.SLIDE_PICKED_UP, RiderAction.ConfirmPickup, delivery.bagVerified)
+        OrderStatus.AT_KITCHEN -> SlideConfig(S.SLIDE_PICKED_UP, RiderAction.ConfirmPickup, delivery.bagVerified && bagColorOk)
         OrderStatus.PICKED_UP -> SlideConfig(S.SLIDE_ARRIVED, RiderAction.ConfirmArrived, true)
         OrderStatus.ARRIVED_AT_DROP -> SlideConfig(S.SLIDE_DELIVER, RiderAction.OpenPinSheet, true)
         else -> null
@@ -152,9 +187,21 @@ fun ActiveDeliveryScreen(
                 if (preKitchenExit) KdsChip(order)
             }
 
+            if (batch != null) {
+                BatchedDeliveryTimelineCard(
+                    batch = batch,
+                    waitPay = state.waitPay,
+                    onFocus = { onAction(RiderAction.FocusOrder(it)) },
+                    onMakeNext = { onAction(RiderAction.SetNextDrop(it)) },
+                )
+            }
+
             Text(order.customer.name, style = MaterialTheme.typography.headlineMedium, color = c.textPrimary, fontWeight = FontWeight.ExtraBold)
 
             AddressCard(order)
+            if (!preKitchenExit) {
+                GateNoteCard(notes = state.gateNotes, onOpen = { gateSheetOpen = true })
+            }
             TagRow(order)
             PaymentBanner(order)
 
@@ -184,6 +231,23 @@ fun ActiveDeliveryScreen(
                     }
                     Text(tr(S.BAG_CONFIRM), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                 }
+                if (batch != null && batch.isBatched && focusedSlot != null && !focusedSlot.bagColorVerified) {
+                    BagColorPicker(onPick = { onAction(RiderAction.VerifyBagColor(order.id, it)) })
+                }
+            }
+
+            if (status == OrderStatus.ARRIVED_AT_DROP) {
+                OutlinedButton(
+                    onClick = { onAction(RiderAction.StartUnreachable) },
+                    enabled = !state.actionBusy,
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, c.amber),
+                ) {
+                    Icon(Icons.Rounded.PersonOff, null, tint = c.amber, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(tr(S.UNREACHABLE_START), color = c.textPrimary, style = MaterialTheme.typography.titleSmall)
+                }
             }
 
             RiderQuickCommBar(
@@ -192,6 +256,29 @@ fun ActiveDeliveryScreen(
                 customerPhone = order.customer.phone,
                 onQuickChat = { onAction(RiderAction.SendQuickChat(it)) },
             )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { helpSheetOpen = true },
+                    modifier = Modifier.weight(1f).height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, c.hairline),
+                ) {
+                    Icon(Icons.Rounded.HeadsetMic, null, tint = c.ember, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr(S.ESCALATE_TITLE), color = c.textPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { relaySheetOpen = true },
+                    modifier = Modifier.weight(1f).height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, if (relayLive) c.amber else c.hairline),
+                ) {
+                    Icon(Icons.Rounded.Build, null, tint = c.amber, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr(S.SOS_TITLE), color = c.textPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+            }
 
             state.deliveryError?.let { err ->
                 if (!state.showPinSheet) {
@@ -230,6 +317,79 @@ fun ActiveDeliveryScreen(
             onAction = onAction,
             onDismiss = { onAction(RiderAction.DismissPinSheet) },
         )
+    }
+
+    state.unreachable?.takeIf { it.orderId == order.id }?.let { protocol ->
+        UnreachableProtocolSheet(
+            state = protocol,
+            nowMs = state.nowMs,
+            customerPhone = order.customer.phone,
+            onAction = onAction,
+            onDismiss = { onAction(RiderAction.CancelUnreachable) },
+        )
+    }
+
+    if (gateSheetOpen) {
+        GateNotesSheet(
+            buildingName = state.gateNotes.firstOrNull()?.buildingName ?: order.drop.line1,
+            notes = state.gateNotes,
+            onSave = { tags, note ->
+                onAction(RiderAction.SaveGateNote(tags, note))
+                gateSheetOpen = false
+            },
+            onDismiss = { gateSheetOpen = false },
+        )
+    }
+
+    if (helpSheetOpen) {
+        ManagerEscalationSheet(
+            managerName = state.rider?.managerName.orEmpty(),
+            managerPhone = state.rider?.managerPhone.orEmpty(),
+            orderNumber = order.orderNumber,
+            status = state.escalation,
+            onSend = { onAction(RiderAction.SendEscalation(it)) },
+            onDismiss = { helpSheetOpen = false },
+        )
+    }
+
+    if (relaySheetOpen || relayLive) {
+        BreakdownRelaySheet(
+            relay = relay,
+            hasActiveOrder = true,
+            sosSentAtMs = state.sosSentAtMs,
+            managerPhone = state.rider?.managerPhone.orEmpty(),
+            onAction = onAction,
+            onDismiss = {
+                relaySheetOpen = false
+                if (relay?.status != RelayStatus.RELAY_ASSIGNED) onAction(RiderAction.DismissRelay)
+            },
+        )
+    }
+}
+
+/** Rider taps the colour of the bag in hand; the view-model refuses a mismatch (ORANGE vs TEAL). */
+@Composable
+private fun BagColorPicker(onPick: (BagColorTag) -> Unit) {
+    val c = SandosTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tr(S.BAG_COLOR_CONFIRM), style = MaterialTheme.typography.titleSmall, color = c.textPrimary, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (tag in BagColorTag.entries) {
+                val tint = bagColorOf(tag)
+                Button(
+                    onClick = { onPick(tag) },
+                    modifier = Modifier.weight(1f).height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = Color.White),
+                ) {
+                    Text(
+                        tr(if (tag == BagColorTag.TEAL) S.BAG_TEAL else S.BAG_ORANGE),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+        }
     }
 }
 

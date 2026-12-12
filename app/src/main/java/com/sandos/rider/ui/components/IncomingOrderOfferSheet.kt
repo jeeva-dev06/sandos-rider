@@ -129,7 +129,7 @@ internal fun IncomingOrderOfferContent(
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
-    val hasFreeOffer = order.items.any { ItemFlag.FREE_OFFER in it.flags }
+    val hasFreeOffer = offer.allOrders.any { o -> o.items.any { ItemFlag.FREE_OFFER in it.flags } }
 
     Column(
         Modifier
@@ -148,19 +148,23 @@ internal fun IncomingOrderOfferContent(
             Spacer(Modifier.height(12.dp))
             CountdownRing(secondsLeft = secondsLeft, totalSeconds = offer.expiresInSec)
             Spacer(Modifier.height(12.dp))
+            val payout = offer.payoutBreakdown ?: order.payoutBreakdown
+            val orders = offer.allOrders
             Text(
-                text = Format.rupees(order.payout),
+                text = Format.rupees(payout?.guaranteedTotal ?: orders.sumOf { it.payout }),
                 style = SandosTheme.numeric.hero,
                 color = colors.textPrimary,
             )
             Spacer(Modifier.height(8.dp))
-            val paymentText = if (order.paymentMode == PaymentMode.COD) {
-                "COD ${Format.rupees(order.codAmount)}"
+            val codTotal = orders.filter { it.paymentMode == PaymentMode.COD }.sumOf { it.codAmount }
+            val paymentText = if (codTotal > 0) {
+                "COD ${Format.rupees(codTotal)}"
             } else {
                 tr(S.PREPAID)
             }
+            val tripKm = payout?.distanceKm ?: order.distanceKm
             Text(
-                text = "${Format.distance(order.distanceKm)} · $paymentText",
+                text = "${Format.distance(tripKm)} · $paymentText",
                 style = SandosTheme.numeric.small,
                 color = colors.textPrimary,
                 modifier = Modifier
@@ -175,15 +179,27 @@ internal fun IncomingOrderOfferContent(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.textSecondary,
             )
+            if (payout != null) {
+                Spacer(Modifier.height(16.dp))
+                TransparentPayoutCard(
+                    payout = payout,
+                    modifier = Modifier.fillMaxWidth(),
+                    batchSize = orders.size,
+                    corridorName = offer.batch.firstOrNull()?.corridorName,
+                )
+            }
             Spacer(Modifier.height(16.dp))
-            RouteStrip(order)
-            Spacer(Modifier.height(12.dp))
+            for (stop in orders) {
+                RouteStrip(stop)
+                Spacer(Modifier.height(8.dp))
+            }
+            Spacer(Modifier.height(4.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                OfferChip(tr(S.OFFER_ITEMS, order.itemCount), colors.textPrimary, colors.cardElevated, numeric = true)
+                OfferChip(tr(S.OFFER_ITEMS, orders.sumOf { it.itemCount }), colors.textPrimary, colors.cardElevated, numeric = true)
                 if (hasFreeOffer) {
                     OfferChip(tr(S.FREE_OFFER), colors.emerald, colors.emeraldSoft)
                 }

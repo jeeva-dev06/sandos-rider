@@ -63,6 +63,7 @@ import com.sandos.rider.i18n.tr
 import com.sandos.rider.location.AdaptiveLocationPolicy
 import com.sandos.rider.location.RiderLocationService
 import com.sandos.rider.ui.components.IncomingOrderOfferSheet
+import com.sandos.rider.ui.components.RainGloveOverlay
 import com.sandos.rider.ui.screens.ActiveDeliveryScreen
 import com.sandos.rider.ui.screens.CashVaultScreen
 import com.sandos.rider.ui.screens.EarningsScreen
@@ -159,7 +160,14 @@ private fun LoggedInShell(
     }
     // Back to Home after a completed delivery to celebrate the payout.
     LaunchedEffect(state.lastDeliveredPayout) {
-        if (state.lastDeliveredPayout != null) tab = RiderTab.HOME
+        // A corridor batch keeps the rider on the Active tab until the last drop.
+        if (state.lastDeliveredPayout != null && state.activeOrder == null) tab = RiderTab.HOME
+    }
+    // Monthly statement PDF: hand the FileProvider URI to the system share sheet, read-only.
+    LaunchedEffect(state.statementExport) {
+        val ready = state.statementExport as? StatementExport.Ready ?: return@LaunchedEffect
+        shareStatement(context, ready.uri, com.sandos.rider.i18n.RiderStrings.get(state.lang, S.STATEMENT_TITLE))
+        dispatch(RiderAction.StatementHandled)
     }
     LaunchedEffect(state.message?.id) {
         val msg = state.message ?: return@LaunchedEffect
@@ -167,6 +175,11 @@ private fun LoggedInShell(
         dispatch(RiderAction.DismissMessage)
     }
 
+    RainGloveOverlay(
+        rainMode = state.shift.rainGloveModeEnabled,
+        locked = state.screenLocked,
+        onLockChange = { dispatch(RiderAction.SetScreenLocked(it)) },
+    ) {
     Scaffold(
         containerColor = SandosTheme.colors.canvas,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -204,6 +217,7 @@ private fun LoggedInShell(
             }
         }
     }
+    }
 
     state.incomingOffer?.let { offer ->
         IncomingOrderOfferSheet(
@@ -212,6 +226,22 @@ private fun LoggedInShell(
             onAccept = { dispatch(RiderAction.AcceptOffer(offer.offerId)) },
             onDecline = { reason: RejectReason -> dispatch(RiderAction.DeclineOffer(offer.offerId, reason)) },
         )
+    }
+}
+
+/** ACTION_SEND for the generated statement; only a read grant on that one content:// URI is passed on. */
+private fun shareStatement(context: Context, uri: String, title: String) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, Uri.parse(uri))
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooser = Intent.createChooser(send, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(chooser)
+    } catch (e: android.content.ActivityNotFoundException) {
+        // No app can receive a PDF; the statement stays in the app cache.
     }
 }
 

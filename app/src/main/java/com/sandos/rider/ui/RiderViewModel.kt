@@ -5,7 +5,26 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.sandos.rider.audio.VoiceAnnouncer
+import com.sandos.rider.audio.VoiceCue
 import com.sandos.rider.data.api.ArrivedRequest
+import com.sandos.rider.data.api.BagColorTag
+import com.sandos.rider.data.api.BatchedOrderSlot
+import com.sandos.rider.data.api.BreakReason
+import com.sandos.rider.data.api.BreakRequest
+import com.sandos.rider.data.api.BreakdownReason
+import com.sandos.rider.data.api.BreakdownRelayRequest
+import com.sandos.rider.data.api.EscalationReason
+import com.sandos.rider.data.api.EscalationState
+import com.sandos.rider.data.api.GateNoteSubmit
+import com.sandos.rider.data.api.GateTag
+import com.sandos.rider.data.api.HeadingHomeRequest
+import com.sandos.rider.data.api.KitchenArrivalRequest
+import com.sandos.rider.data.api.KitchenStatus
+import com.sandos.rider.data.api.ManagerEscalationRequest
+import com.sandos.rider.data.api.ShiftControlsState
+import com.sandos.rider.data.api.SosAlertRequest
+import com.sandos.rider.data.api.UnreachableResolution
 import com.sandos.rider.data.api.CashShift
 import com.sandos.rider.data.api.CodLedgerEntry
 import com.sandos.rider.data.api.DeliverRequest
@@ -32,17 +51,37 @@ import com.sandos.rider.data.offline.QueuedActionType
 import com.sandos.rider.data.prefs.AppSettings
 import com.sandos.rider.data.prefs.SettingsRepository
 import com.sandos.rider.di.AppContainer
+import com.sandos.rider.domain.BatchError
+import com.sandos.rider.domain.BatchOrderCoordinator
+import com.sandos.rider.domain.BatchResult
+import com.sandos.rider.domain.BatchState
 import com.sandos.rider.domain.CodVaultCalculator
 import com.sandos.rider.domain.DeliveryCommand
 import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryStateMachine
+import com.sandos.rider.domain.NetProfitCalculator
+import com.sandos.rider.domain.RelayCommand
+import com.sandos.rider.domain.RelayError
+import com.sandos.rider.domain.RelayHandoverEngine
+import com.sandos.rider.domain.RelayTransition
+import com.sandos.rider.domain.ShiftControlsReducer
+import com.sandos.rider.domain.ShiftError
+import com.sandos.rider.domain.ShiftResult
 import com.sandos.rider.domain.Transition
+import com.sandos.rider.domain.UnreachableCommand
+import com.sandos.rider.domain.UnreachableError
+import com.sandos.rider.domain.UnreachableProtocolStateMachine
+import com.sandos.rider.domain.UnreachableResult
+import com.sandos.rider.domain.WaitPayCalculator
 import com.sandos.rider.i18n.QuickChat
 import com.sandos.rider.i18n.RiderStrings
 import com.sandos.rider.i18n.S
 import com.sandos.rider.location.AdaptiveLocationPolicy
 import com.sandos.rider.location.TrackingController
 import com.sandos.rider.location.TrackingMode
+import com.sandos.rider.pdf.StatementExporter
+import com.sandos.rider.util.Format
+import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -51,6 +90,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
@@ -73,6 +114,8 @@ class RiderViewModel(
     private val tracking: TrackingController,
     private val clock: () -> Long = System::currentTimeMillis,
     private val locationProvider: suspend () -> GeoPoint? = { null },
+    private val voice: VoiceAnnouncer = VoiceAnnouncer.None,
+    private val statementExporter: StatementExporter? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RiderUiState())
@@ -84,6 +127,8 @@ class RiderViewModel(
     private var offerTicker: Job? = null
     private var sessionChecked = false
     private var loggingOut = false
+    private var clockTicker: Job? = null
+    private var gateNotesKey: String? = null
 
     init {
         viewModelScope.launch {
@@ -96,6 +141,9 @@ class RiderViewModel(
                         darkMode = s.darkMode,
                         demoMode = s.demoMode,
                         serverUrl = s.serverUrl,
+                        shift = ShiftControlsReducer.fromSettings(s, it.shift),
+                        fuelRatePerKm = s.fuelRatePerKm,
+                        screenLocked = it.screenLocked && s.rainGloveMode,
                     )
                 }
                 if (!sessionChecked) {
@@ -112,6 +160,17 @@ class RiderViewModel(
         }
         viewModelScope.launch {
             connectivity.collect { online -> _state.update { it.copy(networkOnline = online) } }
+        }
+        viewModelScope.launch {
+            // Net take-home follows the earnings and the rider's own fuel rate.
+            _state.map { it.earnings to it.fuelRatePerKm }.distinctUntilChanged().collect { (earnings, rate) ->
+                _state.update {
+                    it.copy(
+                        netProfitToday = earnings?.let { e -> NetProfitCalculator.today(e, rate) },
+                        netProfitWeek = earnings?.let { e -> NetProfitCalculator.week(e, rate) },
+                    )
+                }
+            }
         }
         viewModelScope.launch {
             offlineQueue.pending.collect { list -> _state.update { it.copy(pendingSyncCount = list.size) } }
@@ -149,7 +208,7 @@ class RiderViewModel(
             RiderAction.Refresh -> if (_state.value.isLoggedIn) viewModelScope.launch { refreshAll(userInitiated = true) }
 
             // delivery lifecycle
-            RiderAction.ReachedKitchen -> applyLocal(DeliveryCommand.ReachKitchen)
+            RiderAction.ReachedKitchen -> reachKitchen()
             is RiderAction.ToggleBagItem -> applyLocal(DeliveryCommand.ToggleItem(action.itemId))
             RiderAction.ConfirmBag -> applyLocal(DeliveryCommand.ConfirmBag)
             RiderAction.ConfirmPickup -> serverStep(DeliveryCommand.PickUp, QueuedActionType.PICKED_UP)
@@ -169,6 +228,45 @@ class RiderViewModel(
 
             RiderAction.DismissMessage -> _state.update { it.copy(message = null) }
             RiderAction.DismissDeliveredBanner -> _state.update { it.copy(lastDeliveredPayout = null) }
+
+            // v1.1 corridor batch
+            is RiderAction.FocusOrder -> focusOrder(action.orderId)
+            is RiderAction.VerifyBagColor -> verifyBagColor(action.orderId, action.color)
+            is RiderAction.SetNextDrop -> setNextDrop(action.orderId)
+
+            // v1.1 customer unreachable protocol
+            RiderAction.StartUnreachable -> startUnreachable()
+            RiderAction.LogUnreachableCall -> reduceUnreachable(UnreachableCommand.LogCall(clock()))
+            RiderAction.SendUnreachablePing -> sendUnreachablePing()
+            is RiderAction.AttachGatePhoto -> attachGatePhoto(action.uri)
+            is RiderAction.CloseUnreachable -> closeUnreachable(action.resolution)
+            RiderAction.CancelUnreachable -> _state.update { it.copy(unreachable = null) }
+
+            // v1.1 gate notes, help, SOS & relay
+            is RiderAction.SaveGateNote -> saveGateNote(action.tags, action.note)
+            is RiderAction.SendEscalation -> sendEscalation(action.reason)
+            RiderAction.TriggerSos -> triggerSos()
+            is RiderAction.RequestRelay -> requestRelay(action.reason)
+            is RiderAction.ConfirmRelayHandover -> confirmRelay(action.code)
+            RiderAction.CancelRelay -> cancelRelay()
+            RiderAction.DismissRelay -> _state.update { if (it.relay?.status == com.sandos.rider.data.api.RelayStatus.RELAY_ASSIGNED) it else it.copy(relay = null) }
+
+            // v1.1 shift controls
+            is RiderAction.StartBreak -> startBreak(action.reason)
+            RiderAction.EndBreak -> endBreak()
+            is RiderAction.SetHeadingHome -> setHeadingHome(action.enabled)
+            is RiderAction.SetHomeArea -> setHomeArea(action.name, action.lat, action.lng)
+            is RiderAction.SetRainGloveMode -> {
+                if (!action.enabled) _state.update { it.copy(screenLocked = false) }
+                updateSettings { it.copy(rainGloveMode = action.enabled) }
+            }
+            is RiderAction.SetVoiceCues -> updateSettings { it.copy(voiceCues = action.enabled) }
+            is RiderAction.SetScreenLocked -> _state.update { it.copy(screenLocked = action.locked && it.shift.rainGloveModeEnabled) }
+
+            // v1.1 earnings
+            is RiderAction.SetFuelRate -> setFuelRate(action.ratePerKm)
+            RiderAction.ExportMonthlyStatement -> exportStatement()
+            RiderAction.StatementHandled -> _state.update { it.copy(statementExport = StatementExport.Idle) }
         }
     }
 
@@ -263,6 +361,9 @@ class RiderViewModel(
             }
             offerTicker?.cancel()
             offerTicker = null
+            clockTicker?.cancel()
+            clockTicker = null
+            gateNotesKey = null
             tracking.apply(TrackingMode.OFF, null)
             tokenStore.clear()
             _state.update {
@@ -275,6 +376,8 @@ class RiderViewModel(
                     networkOnline = it.networkOnline,
                     pendingSyncCount = it.pendingSyncCount,
                     message = it.message,
+                    shift = ShiftControlsReducer.endBreak(it.shift).state,
+                    fuelRatePerKm = it.fuelRatePerKm,
                 )
             }
         } finally {
@@ -292,6 +395,7 @@ class RiderViewModel(
             refreshActiveOrders(r),
         )
         if (_state.value.duty == DutyStatus.ONLINE && _state.value.activeOrder == null) loadAvailable(r)
+        refreshKitchenPulse(r)
         updateTracking()
         val error = errors.firstOrNull { it == RiderError.Unauthorized } ?: errors.firstOrNull() ?: return
         if (error == RiderError.Unauthorized || userInitiated || error == RiderError.Network) handleFailure(error)
@@ -332,23 +436,23 @@ class RiderViewModel(
         val localIdBefore = _state.value.activeOrder?.id
         return when (val result = r.activeOrders()) {
             is RiderResult.Success -> {
-                val order = result.data.firstOrNull { !it.status.isTerminal }
-                if (order != null) {
+                val orders = result.data.filter { !it.status.isTerminal }
+                if (orders.isNotEmpty()) {
                     _state.update { s ->
-                        val ctx = contextFor(order, s.delivery)
-                        s.copy(
-                            activeOrder = order.copy(status = ctx.status),
-                            delivery = ctx,
+                        s.withBatch(mergeServerOrders(s.batch, orders)).copy(
                             duty = DutyStatus.ONLINE,
                             onlineSinceMs = s.onlineSinceMs ?: clock(),
                         )
                     }
+                    loadGateNotes()
+                    ensureClockTicker()
                 } else if (localIdBefore != null) {
-                    val hasPending = offlineQueue.pending.value.any { it.orderId == localIdBefore }
+                    val localIds = _state.value.batch?.slots?.map { it.order.id } ?: listOf(localIdBefore)
+                    val hasPending = offlineQueue.pending.value.any { it.orderId in localIds }
                     if (!hasPending) {
                         _state.update { s ->
                             if (s.activeOrder?.id == localIdBefore) {
-                                s.copy(activeOrder = null, delivery = null, deliveryError = null, showPinSheet = false)
+                                s.withBatch(null).copy(deliveryError = null, showPinSheet = false)
                             } else s
                         }
                     }
@@ -366,7 +470,8 @@ class RiderViewModel(
                 val incomingId = s.incomingOffer?.offerId
                 s.copy(
                     available = result.data
-                        .filter { it.offerId != incomingId && it.order.id != s.activeOrder?.id }
+                        .filter { it.offerId != incomingId && s.batch?.slot(it.order.id) == null && it.order.id != s.activeOrder?.id }
+                        .filter { offerAllowed(s, it) }
                         .distinctBy { it.offerId },
                 )
             }
@@ -447,18 +552,29 @@ class RiderViewModel(
             if (id == update.orderId) {
                 copy(kitchenStatus = update.kitchenStatus, kitchenStage = update.kitchenStage, kitchenEtaSec = update.kitchenEtaSec)
             } else this
+        val wasReady = _state.value.batch?.slot(update.orderId)?.order?.kitchenStatus == KitchenStatus.READY
         _state.update { s ->
-            s.copy(
-                activeOrder = s.activeOrder?.patched(),
+            val batch = s.batch
+            val base = if (batch != null && batch.slot(update.orderId) != null) {
+                val order = batch.slot(update.orderId)!!.order.patched()
+                s.withBatch(BatchOrderCoordinator.updateOrder(batch, order))
+            } else s.copy(activeOrder = s.activeOrder?.patched())
+            base.copy(
                 incomingOffer = s.incomingOffer?.let { it.copy(order = it.order.patched()) },
                 available = s.available.map { it.copy(order = it.order.patched()) },
             )
+        }
+        if (!wasReady && update.kitchenStatus == KitchenStatus.READY && _state.value.batch?.slot(update.orderId) != null) {
+            speak(VoiceCue.ORDER_READY)
         }
     }
 
     private fun onOffer(offer: DispatchOffer) {
         val s = _state.value
         if (s.incomingOffer?.offerId == offer.offerId || s.activeOrder?.id == offer.order.id) return
+        if (s.batch?.slot(offer.order.id) != null) return
+        // On a break (streak protected) or heading home: offers that don't fit are never popped.
+        if (!offerAllowed(s, offer)) return
         if (s.duty == DutyStatus.ONLINE && s.activeOrder == null && s.incomingOffer == null) {
             _state.update {
                 it.copy(
@@ -468,6 +584,12 @@ class RiderViewModel(
                 )
             }
             startOfferTicker(offer.offerId)
+            if (offer.isBatch) {
+                speak(VoiceCue.BATCH_OFFER)
+            } else {
+                val payout = offer.payoutBreakdown?.guaranteedTotal ?: offer.order.payout
+                speak(VoiceCue.NEW_OFFER, payout, Format.distance(offer.order.distanceKm))
+            }
         } else {
             _state.update {
                 it.copy(available = it.available.filterNot { a -> a.offerId == offer.offerId } + offer)
@@ -511,6 +633,21 @@ class RiderViewModel(
 
     private fun onOrderUpdated(order: RiderOrder) {
         val s = _state.value
+        val batch = s.batch
+        if (batch != null && batch.slot(order.id) != null && s.activeOrder?.id != order.id) {
+            // A non-focused order of the corridor batch.
+            when (order.status) {
+                OrderStatus.CANCELLED -> onOrderCancelled(order.id)
+                OrderStatus.DELIVERED -> _state.update { it.withBatch(it.batch?.let { b -> BatchOrderCoordinator.remove(b, listOf(order.id)) }) }
+                else -> _state.update { st ->
+                    val b = st.batch ?: return@update st
+                    val slot = b.slot(order.id) ?: return@update st
+                    val ctx = contextFor(order, slot.delivery)
+                    st.withBatch(b.copy(slots = b.slots.map { if (it.order.id == order.id) it.copy(slot = it.slot.copy(order = order), delivery = ctx) else it }))
+                }
+            }
+            return
+        }
         if (s.activeOrder?.id != order.id) {
             _state.update {
                 it.copy(
@@ -525,7 +662,8 @@ class RiderViewModel(
             OrderStatus.DELIVERED -> {
                 // Completed server-side (e.g. a queued action flushed or the branch closed it).
                 _state.update {
-                    it.copy(activeOrder = null, delivery = null, deliveryError = null, showPinSheet = false, actionBusy = false)
+                    it.withBatch(it.batch?.let { b -> BatchOrderCoordinator.remove(b, listOf(order.id)) })
+                        .copy(deliveryError = null, showPinSheet = false, actionBusy = false)
                 }
                 updateTracking()
                 viewModelScope.launch {
@@ -537,7 +675,10 @@ class RiderViewModel(
             else -> {
                 _state.update {
                     val ctx = contextFor(order, it.delivery)
-                    it.copy(activeOrder = order.copy(status = ctx.status), delivery = ctx)
+                    val b = it.batch
+                    if (b != null && b.slot(order.id) != null) {
+                        it.withBatch(b.copy(slots = b.slots.map { sl -> if (sl.order.id == order.id) sl.copy(slot = sl.slot.copy(order = order), delivery = ctx) else sl }))
+                    } else it.copy(activeOrder = order.copy(status = ctx.status), delivery = ctx)
                 }
                 updateTracking()
             }
@@ -549,13 +690,21 @@ class RiderViewModel(
         val offers = s.available.filter { it.order.id == orderId }.map { it.offerId } +
             listOfNotNull(s.incomingOffer?.takeIf { it.order.id == orderId }?.offerId)
         offers.forEach { removeOffer(it) }
-        if (s.activeOrder?.id != orderId) return
+        val inBatch = s.batch?.slot(orderId) != null
+        if (s.activeOrder?.id != orderId && !inBatch) return
         _state.update {
-            val cancelled = it.delivery?.let { ctx -> DeliveryStateMachine.reduce(ctx, DeliveryCommand.Cancel).context }
-            it.copy(delivery = cancelled)
+            val cancelled = it.delivery?.takeIf { ctx -> ctx.orderId == orderId }
+                ?.let { ctx -> DeliveryStateMachine.reduce(ctx, DeliveryCommand.Cancel).context }
+            if (cancelled != null) it.copy(delivery = cancelled) else it
         }
         _state.update {
-            it.copy(activeOrder = null, delivery = null, deliveryError = null, showPinSheet = false, actionBusy = false)
+            val remaining = it.batch?.let { b -> BatchOrderCoordinator.remove(b, listOf(orderId)) }
+            it.withBatch(remaining).copy(
+                deliveryError = null,
+                showPinSheet = false,
+                actionBusy = false,
+                unreachable = it.unreachable?.takeIf { u -> u.orderId != orderId },
+            )
         }
         toast(S.ERR_ORDER_CANCELLED, isError = true)
         updateTracking()
@@ -575,29 +724,42 @@ class RiderViewModel(
         }
         _state.update { it.copy(actionBusy = true) }
         viewModelScope.launch {
-            when (val result = repo.accept(offer.order.id)) {
+            val r = repo
+            val result: RiderResult<List<RiderOrder>> = if (offer.isBatch) {
+                r.acceptBatch(offer)
+            } else {
+                when (val single = r.accept(offer.order.id)) {
+                    is RiderResult.Success -> RiderResult.Success(listOf(single.data))
+                    is RiderResult.Failure -> single
+                }
+            }
+            when (result) {
                 is RiderResult.Success -> {
-                    val order = result.data
+                    val orders = result.data.ifEmpty { offer.allOrders }
+                    val run = BatchOrderCoordinator.fromOffer(offer, orders)
+                    val runIds = run.slots.map { it.order.id }.toSet()
                     if (_state.value.incomingOffer?.offerId == offerId) {
                         offerTicker?.cancel()
                         offerTicker = null
                     }
                     _state.update {
                         val incomingGone = it.incomingOffer?.offerId == offerId
-                        it.copy(
-                            activeOrder = order,
-                            delivery = contextFor(order, null),
+                        it.withBatch(run).copy(
                             deliveryError = null,
                             showPinSheet = false,
                             actionBusy = false,
+                            unreachable = null,
+                            escalation = null,
+                            kitchenPulse = null,
                             incomingOffer = if (incomingGone) null else it.incomingOffer,
                             offerSecondsLeft = if (incomingGone) 0 else it.offerSecondsLeft,
-                            available = it.available.filterNot { a -> a.offerId == offerId || a.order.id == order.id },
+                            available = it.available.filterNot { a -> a.offerId == offerId || a.order.id in runIds },
                             duty = DutyStatus.ONLINE,
                             onlineSinceMs = it.onlineSinceMs ?: clock(),
                         )
                     }
                     updateTracking()
+                    loadGateNotes()
                 }
                 is RiderResult.Failure -> {
                     _state.update { it.copy(actionBusy = false) }
@@ -626,12 +788,23 @@ class RiderViewModel(
     /** Runs a purely local state-machine command (no network). */
     private fun applyLocal(command: DeliveryCommand) {
         val s = _state.value
-        val ctx = s.delivery ?: return
         val order = s.activeOrder ?: return
-        when (val t = DeliveryStateMachine.reduce(ctx, command)) {
-            is Transition.Rejected -> _state.update { it.copy(delivery = t.context, deliveryError = t.error) }
-            is Transition.Ok -> _state.update {
-                it.copy(delivery = t.context, deliveryError = null, activeOrder = order.copy(status = t.context.status))
+        val batch = s.batch
+        if (batch == null) {
+            val ctx = s.delivery ?: return
+            when (val t = DeliveryStateMachine.reduce(ctx, command)) {
+                is Transition.Rejected -> _state.update { it.copy(delivery = t.context, deliveryError = t.error) }
+                is Transition.Ok -> _state.update {
+                    it.copy(delivery = t.context, deliveryError = null, activeOrder = order.copy(status = t.context.status))
+                }
+            }
+            return
+        }
+        when (val r = BatchOrderCoordinator.apply(batch, order.id, command)) {
+            is BatchResult.Ok -> _state.update { it.withBatch(r.state).copy(deliveryError = null) }
+            is BatchResult.Rejected -> {
+                _state.update { it.withBatch(r.state).copy(deliveryError = r.deliveryError) }
+                r.batchError?.let { batchErrorToast(it, batch, order.id) }
             }
         }
     }
@@ -645,20 +818,56 @@ class RiderViewModel(
         if (s.actionBusy) return
         val prevOrder = s.activeOrder ?: return
         val prevCtx = s.delivery ?: return
-        val ctx = when (val t = DeliveryStateMachine.reduce(prevCtx, command)) {
-            is Transition.Rejected -> {
-                _state.update { it.copy(delivery = t.context, deliveryError = t.error) }
-                return
+        val prevBatch = s.batch
+        val stepAt = clock()
+        val ctx: DeliveryContext
+        var nextBatch: BatchState? = null
+        if (prevBatch != null) {
+            when (val r = BatchOrderCoordinator.apply(prevBatch, prevOrder.id, command)) {
+                is BatchResult.Rejected -> {
+                    _state.update { it.withBatch(r.state).copy(deliveryError = r.deliveryError) }
+                    r.batchError?.let { batchErrorToast(it, prevBatch, prevOrder.id) }
+                    return
+                }
+                is BatchResult.Ok -> {
+                    ctx = r.state.slot(prevOrder.id)?.delivery ?: return
+                    nextBatch = r.state
+                }
             }
-            is Transition.Ok -> t.context
+        } else {
+            ctx = when (val t = DeliveryStateMachine.reduce(prevCtx, command)) {
+                is Transition.Rejected -> {
+                    _state.update { it.copy(delivery = t.context, deliveryError = t.error) }
+                    return
+                }
+                is Transition.Ok -> t.context
+            }
         }
-        val optimistic = prevOrder.copy(status = ctx.status)
-        _state.update { it.copy(delivery = ctx, activeOrder = optimistic, deliveryError = null, actionBusy = true) }
+        // Wait-pay stops the moment the bag leaves the counter, even before the server confirms.
+        val stamped = if (type == QueuedActionType.PICKED_UP && prevOrder.pickedUpAt == null) {
+            prevOrder.copy(pickedUpAt = stepAt)
+        } else prevOrder
+        val optimistic = stamped.copy(status = ctx.status)
+        val waitPayAmount = WaitPayCalculator.forOrder(stamped, stepAt)?.amount ?: 0
+        val optimisticBatch = nextBatch?.let { BatchOrderCoordinator.updateOrder(it, stamped) }
+        _state.update {
+            if (optimisticBatch != null && type != QueuedActionType.DELIVERED) {
+                it.withBatch(optimisticBatch).copy(deliveryError = null, actionBusy = true)
+            } else if (optimisticBatch != null) {
+                it.copy(batch = optimisticBatch, delivery = ctx, activeOrder = optimistic, deliveryError = null, actionBusy = true)
+            } else {
+                it.copy(delivery = ctx, activeOrder = optimistic, deliveryError = null, actionBusy = true)
+            }
+        }
+        if (type == QueuedActionType.ARRIVED) {
+            speak(VoiceCue.ARRIVED)
+            if (prevOrder.isCod) speak(VoiceCue.COD_COLLECT, prevOrder.codAmount)
+        }
 
         viewModelScope.launch {
             val eventId = OfflineActionQueue.newEventId()
             val location = currentLocation()
-            val now = clock()
+            val now = stepAt
             val collectedMode = ctx.collectedMode
                 ?: if (prevOrder.isCod) PaymentCollectedMode.COD_CASH else PaymentCollectedMode.PREPAID
             val collectedAmount = if (prevOrder.isCod) prevOrder.codAmount else 0
@@ -690,22 +899,36 @@ class RiderViewModel(
                         lat = location?.lat,
                         lng = location?.lng,
                         atEpochMs = now,
+                        waitPay = waitPayAmount,
                     ),
                 )
+                QueuedActionType.UNREACHABLE_CLOSED -> RiderResult.Failure(RiderError.Rejected("Not a delivery step"))
             }
             when (result) {
                 is RiderResult.Success -> {
                     if (type == QueuedActionType.DELIVERED) {
-                        finishDelivery(optimistic, ctx, synced = true)
+                        finishDelivery(optimistic, ctx, synced = true, waitPay = waitPayAmount)
                     } else {
                         val server = result.data
                         _state.update {
-                            val merged = if (server.id == prevOrder.id && it.activeOrder?.id == prevOrder.id) {
-                                server.copy(status = it.delivery?.status ?: ctx.status)
-                            } else it.activeOrder
-                            it.copy(activeOrder = merged, actionBusy = false)
+                            val b = it.batch
+                            if (b != null && b.slot(server.id) != null) {
+                                val local = b.slot(server.id)!!.order
+                                val merged = server.copy(
+                                    arrivedAtKitchenAt = server.arrivedAtKitchenAt ?: local.arrivedAtKitchenAt,
+                                    pickedUpAt = server.pickedUpAt ?: local.pickedUpAt,
+                                    payoutBreakdown = server.payoutBreakdown ?: local.payoutBreakdown,
+                                )
+                                it.withBatch(BatchOrderCoordinator.updateOrder(b, merged)).copy(actionBusy = false)
+                            } else {
+                                val merged = if (server.id == prevOrder.id && it.activeOrder?.id == prevOrder.id) {
+                                    server.copy(status = it.delivery?.status ?: ctx.status)
+                                } else it.activeOrder
+                                it.copy(activeOrder = merged, actionBusy = false)
+                            }
                         }
                         updateTracking()
+                        if (type == QueuedActionType.PICKED_UP || type == QueuedActionType.ARRIVED) loadGateNotes()
                     }
                 }
                 is RiderResult.Failure -> when (result.error) {
@@ -723,11 +946,12 @@ class RiderViewModel(
                                 proofPhotoUri = if (type == QueuedActionType.DELIVERED) ctx.proofPhotoUri else null,
                                 paymentCollectedMode = if (type == QueuedActionType.DELIVERED) collectedMode else null,
                                 collectedAmount = if (type == QueuedActionType.DELIVERED) collectedAmount else 0,
+                                waitPay = if (type == QueuedActionType.DELIVERED) waitPayAmount else 0,
                             ),
                         )
                         toast(S.NETWORK_OFFLINE)
                         if (type == QueuedActionType.DELIVERED) {
-                            finishDelivery(optimistic, ctx, synced = false)
+                            finishDelivery(optimistic, ctx, synced = false, waitPay = waitPayAmount)
                         } else {
                             _state.update { it.copy(actionBusy = false) }
                             updateTracking()
@@ -735,7 +959,9 @@ class RiderViewModel(
                     }
                     else -> {
                         _state.update {
-                            if (it.activeOrder?.id == prevOrder.id) {
+                            if (prevBatch != null && it.batch?.slot(prevOrder.id) != null) {
+                                it.withBatch(prevBatch).copy(actionBusy = false)
+                            } else if (it.activeOrder?.id == prevOrder.id) {
                                 it.copy(activeOrder = prevOrder, delivery = prevCtx, actionBusy = false)
                             } else it.copy(actionBusy = false)
                         }
@@ -748,7 +974,7 @@ class RiderViewModel(
     }
 
     /** Books the completed trip locally (COD vault + earnings) and returns the rider to the idle state. */
-    private fun finishDelivery(order: RiderOrder, ctx: DeliveryContext, synced: Boolean) {
+    private fun finishDelivery(order: RiderOrder, ctx: DeliveryContext, synced: Boolean, waitPay: Int = 0) {
         val now = clock()
         val onTime = order.promisedBy == 0L || now <= order.promisedBy
         val collectedMode = ctx.collectedMode
@@ -774,7 +1000,7 @@ class RiderViewModel(
                 orderNumber = order.orderNumber,
                 area = order.drop.area,
                 completedAt = now,
-                amount = order.payout,
+                amount = order.payout + waitPay,
                 distanceKm = order.distanceKm,
                 onTime = onTime,
                 paymentMode = collectedMode,
@@ -782,28 +1008,35 @@ class RiderViewModel(
             val base = s.earnings ?: Earnings(todayTrips = 0, todayEarnings = 0, onTimeStreak = 0)
             val earnings = base.copy(
                 todayTrips = base.todayTrips + 1,
-                todayEarnings = base.todayEarnings + order.payout,
+                todayEarnings = base.todayEarnings + order.payout + waitPay,
+                todayWaitPay = base.todayWaitPay + waitPay,
+                kmRiddenToday = base.kmRiddenToday + order.distanceKm,
+                kmRiddenWeek = base.kmRiddenWeek + order.distanceKm,
                 onTimeStreak = if (onTime) base.onTimeStreak + 1 else 0,
                 trips = listOf(trip) + base.trips.filterNot { it.orderId == order.id },
             )
-            s.copy(
+            // The rest of a corridor batch stays on the bike; the next drop takes focus.
+            val remaining = s.batch?.takeUnless { b -> b.slots.all { it.isClosed } }
+            s.withBatch(remaining).copy(
                 cashShift = shift,
                 vault = vault,
                 earnings = earnings,
-                lastDeliveredPayout = order.payout,
-                activeOrder = null,
-                delivery = null,
+                lastDeliveredPayout = order.payout + waitPay,
                 deliveryError = null,
                 showPinSheet = false,
                 actionBusy = false,
+                unreachable = null,
             )
         }
+        speak(VoiceCue.DELIVERED, order.payout + waitPay)
         updateTracking()
+        loadGateNotes()
         if (synced) {
             viewModelScope.launch {
                 val r = repo
                 refreshEarnings(r, keepIfBehind = true)
                 refreshCashShift(r, mustContainOrderId = if (order.isCod) order.id else null)
+                if (_state.value.activeOrder == null) refreshKitchenPulse(r)
             }
         }
     }
@@ -851,6 +1084,661 @@ class RiderViewModel(
             )
         }
         return ctx
+    }
+
+    // ------------------------------------------------------------------ v1.1 corridor batch & counter
+
+    /**
+     * Mirrors the focused batch slot into [RiderUiState.activeOrder] / [RiderUiState.delivery] (the v1.0 screens keep
+     * working on "the" active order) and refreshes the derived wait-pay. Null clears every per-run field.
+     */
+    private fun RiderUiState.withBatch(batch: BatchState?): RiderUiState {
+        if (batch == null) {
+            return copy(batch = null, activeOrder = null, delivery = null, waitPay = null, gateNotes = emptyList(), unreachable = null)
+        }
+        val focused = batch.focused
+        val order = focused.order.copy(status = focused.delivery.status)
+        val now = clock()
+        return copy(
+            batch = batch,
+            activeOrder = order,
+            delivery = focused.delivery,
+            nowMs = now,
+            waitPay = WaitPayCalculator.forOrder(order, now),
+        )
+    }
+
+    /** Folds the server's active orders into the local run, keeping optimistic / queued progress per order. */
+    private fun mergeServerOrders(local: BatchState?, orders: List<RiderOrder>): BatchState {
+        if (local != null && orders.all { local.slot(it.id) != null }) {
+            val byId = orders.associateBy { it.id }
+            return local.copy(
+                slots = local.slots.map { slot ->
+                    val server = byId[slot.order.id] ?: return@map slot
+                    val merged = server.copy(
+                        arrivedAtKitchenAt = server.arrivedAtKitchenAt ?: slot.order.arrivedAtKitchenAt,
+                        pickedUpAt = server.pickedUpAt ?: slot.order.pickedUpAt,
+                    )
+                    slot.copy(slot = slot.slot.copy(order = merged), delivery = contextFor(merged, slot.delivery))
+                },
+            )
+        }
+        val fresh = if (orders.size == 1) {
+            BatchOrderCoordinator.single(orders.first())
+        } else {
+            val slots = orders.mapIndexed { index, order ->
+                val color = order.bagColor ?: if (index == 0) BagColorTag.ORANGE else BagColorTag.TEAL
+                BatchedOrderSlot(
+                    order = order,
+                    bagColorTag = color,
+                    bagLabel = "#${order.orderNumber.substringAfterLast('-')} ${color.name}",
+                    dropSequence = index + 1,
+                    corridorName = order.drop.area,
+                )
+            }
+            BatchOrderCoordinator.start(orders.firstNotNullOfOrNull { it.batchId } ?: orders.first().id, slots)
+        }
+        return fresh.copy(
+            slots = fresh.slots.map { slot ->
+                val previous = local?.slot(slot.order.id)
+                slot.copy(
+                    delivery = contextFor(slot.order, previous?.delivery),
+                    bagColorVerified = slot.bagColorVerified || previous?.bagColorVerified == true,
+                )
+            },
+        )
+    }
+
+    private fun batchErrorToast(error: BatchError, batch: BatchState, orderId: String) {
+        val slot = batch.slot(orderId)
+        when (error) {
+            BatchError.WRONG_BAG -> toast(S.BAG_WRONG, bagName(slot?.slot?.bagColorTag ?: BagColorTag.ORANGE), isError = true)
+            BatchError.BAG_COLOR_NOT_VERIFIED -> toast(S.BAG_COLOR_CONFIRM, isError = true)
+            BatchError.PICKUP_INCOMPLETE -> toast(S.BATCH_PICKUP_ALL, isError = true)
+            BatchError.OUT_OF_SEQUENCE -> {
+                val next = BatchOrderCoordinator.nextDropOrderId(batch)?.let { batch.slot(it) }
+                val stop = batch.slots.sortedBy { it.slot.dropSequence }.indexOf(next) + 1
+                toast(S.BATCH_OUT_OF_SEQUENCE, stop.coerceAtLeast(1), isError = true)
+            }
+            BatchError.UNKNOWN_ORDER, BatchError.ALREADY_DELIVERED -> toast(S.ERR_ILLEGAL_STEP, isError = true)
+        }
+    }
+
+    private fun bagName(color: BagColorTag): String =
+        RiderStrings.get(_state.value.lang, if (color == BagColorTag.TEAL) S.BAG_TEAL else S.BAG_ORANGE)
+
+    private fun focusOrder(orderId: String) {
+        val batch = _state.value.batch ?: return
+        when (val r = BatchOrderCoordinator.focus(batch, orderId)) {
+            is BatchResult.Ok -> _state.update { it.withBatch(r.state).copy(deliveryError = null, showPinSheet = false) }
+            is BatchResult.Rejected -> r.batchError?.let { batchErrorToast(it, batch, orderId) }
+        }
+        loadGateNotes()
+    }
+
+    private fun verifyBagColor(orderId: String, color: BagColorTag) {
+        val batch = _state.value.batch ?: return
+        when (val r = BatchOrderCoordinator.verifyBagColor(batch, orderId, color)) {
+            is BatchResult.Ok -> {
+                _state.update { it.withBatch(r.state) }
+                toast(S.BAG_COLOR_OK)
+            }
+            is BatchResult.Rejected -> r.batchError?.let { batchErrorToast(it, batch, orderId) }
+        }
+    }
+
+    private fun setNextDrop(orderId: String) {
+        val batch = _state.value.batch ?: return
+        when (val r = BatchOrderCoordinator.setNextDrop(batch, orderId)) {
+            is BatchResult.Ok -> _state.update { it.withBatch(r.state) }
+            is BatchResult.Rejected -> r.batchError?.let { batchErrorToast(it, batch, orderId) }
+        }
+        loadGateNotes()
+    }
+
+    /** Rider is at the counter: every still-assigned order of the run starts its wait-pay clock. */
+    private fun reachKitchen() {
+        val s = _state.value
+        val batch = s.batch ?: return applyLocal(DeliveryCommand.ReachKitchen)
+        val now = clock()
+        var next = batch
+        batch.slots.filter { it.delivery.status == OrderStatus.ASSIGNED }.forEach { slot ->
+            val r = BatchOrderCoordinator.apply(next, slot.order.id, DeliveryCommand.ReachKitchen)
+            if (r is BatchResult.Ok) next = r.state
+        }
+        if (next == batch) return applyLocal(DeliveryCommand.ReachKitchen)
+        next = next.copy(
+            slots = next.slots.map { slot ->
+                if (slot.delivery.status == OrderStatus.AT_KITCHEN && slot.order.arrivedAtKitchenAt == null) {
+                    slot.copy(slot = slot.slot.copy(order = slot.order.copy(arrivedAtKitchenAt = now)))
+                } else slot
+            },
+        )
+        _state.update { it.withBatch(next).copy(deliveryError = null) }
+        ensureClockTicker()
+        val orderId = s.activeOrder?.id ?: return
+        viewModelScope.launch {
+            val location = currentLocation()
+            val request = KitchenArrivalRequest(OfflineActionQueue.newEventId(), location?.lat, location?.lng, now)
+            val result = repo.arrivedAtKitchen(orderId, request)
+            val serverArrival = (result as? RiderResult.Success)?.data?.arrivedAtKitchenAt ?: return@launch
+            val wasPaying = _state.value.waitPay?.active == true
+            // The counter clock is per visit: apply the server's arrival time to every order picked up together.
+            _state.update { st ->
+                val b = st.batch ?: return@update st
+                st.withBatch(
+                    b.copy(
+                        slots = b.slots.map { slot ->
+                            if (slot.order.arrivedAtKitchenAt != null && slot.order.pickedUpAt == null) {
+                                slot.copy(slot = slot.slot.copy(order = slot.order.copy(arrivedAtKitchenAt = serverArrival)))
+                            } else slot
+                        },
+                    ),
+                )
+            }
+            val now = _state.value.waitPay
+            if (!wasPaying && now?.active == true && !now.stopped) speak(VoiceCue.WAIT_PAY_STARTED)
+            ensureClockTicker()
+        }
+    }
+
+    /** One 1 s clock for every live countdown (wait-pay, break, unreachable timer); stops when nothing is running. */
+    private fun ensureClockTicker() {
+        if (clockTicker?.isActive == true) return
+        _state.update { it.copy(nowMs = clock()) }
+        if (!needsClock(_state.value)) return
+        clockTicker = viewModelScope.launch {
+            while (true) {
+                delay(1_000)
+                val before = _state.value
+                val now = clock()
+                val shift = ShiftControlsReducer.tick(before.shift, now)
+                val order = before.activeOrder
+                val waitPay = order?.let { WaitPayCalculator.forOrder(it, now) }
+                _state.update { it.copy(nowMs = now, shift = shift, waitPay = waitPay) }
+                if (waitPay?.active == true && before.waitPay?.active == false && !waitPay.stopped) speak(VoiceCue.WAIT_PAY_STARTED)
+                val leftBefore = ShiftControlsReducer.breakSecondsLeft(before.shift, before.nowMs)
+                val leftNow = ShiftControlsReducer.breakSecondsLeft(shift, now)
+                if (leftBefore > BREAK_WARNING_SEC && leftNow in 1..BREAK_WARNING_SEC) speak(VoiceCue.BREAK_ENDING)
+                if (before.shift.isOnBreak && !shift.isOnBreak) onBreakFinished()
+                if (!needsClock(_state.value)) break
+            }
+        }
+    }
+
+    private fun needsClock(s: RiderUiState): Boolean {
+        val wait = s.activeOrder?.let { it.arrivedAtKitchenAt != null && it.pickedUpAt == null } == true
+        val unreachable = s.unreachable?.isClosed == false
+        return wait || s.shift.isOnBreak || unreachable
+    }
+
+    // ------------------------------------------------------------------ v1.1 gate notes
+
+    private fun loadGateNotes() {
+        val order = _state.value.activeOrder
+        val key = order?.buildingKey
+        if (key == null) {
+            gateNotesKey = null
+            _state.update { it.copy(gateNotes = emptyList()) }
+            return
+        }
+        if (key == gateNotesKey) return
+        gateNotesKey = key
+        _state.update { it.copy(gateNotes = emptyList()) }
+        viewModelScope.launch {
+            val result = repo.gateNotes(key)
+            if (result is RiderResult.Success && _state.value.activeOrder?.buildingKey == key) {
+                _state.update { it.copy(gateNotes = result.data.sortedByDescending { n -> n.verifiedByCount }) }
+            }
+        }
+    }
+
+    private fun saveGateNote(tags: List<GateTag>, note: String) {
+        val order = _state.value.activeOrder ?: return
+        val key = order.buildingKey ?: order.drop.line1
+        if (tags.isEmpty() && note.isBlank()) return
+        viewModelScope.launch {
+            val location = currentLocation()
+            val submit = GateNoteSubmit(
+                buildingKey = key,
+                buildingName = _state.value.gateNotes.firstOrNull()?.buildingName ?: order.drop.line1,
+                actualGateLat = location?.lat ?: order.drop.lat,
+                actualGateLng = location?.lng ?: order.drop.lng,
+                tags = tags,
+                note = note.trim().take(MAX_GATE_NOTE_CHARS),
+                orderId = order.id,
+            )
+            when (val result = repo.submitGateNote(submit)) {
+                is RiderResult.Success -> {
+                    _state.update { s ->
+                        if (s.activeOrder?.buildingKey != order.buildingKey) s
+                        else s.copy(gateNotes = (listOf(result.data) + s.gateNotes.filterNot { it.id == result.data.id }).sortedByDescending { it.verifiedByCount })
+                    }
+                    toast(S.GATE_SAVED)
+                }
+                is RiderResult.Failure -> handleFailure(result.error)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.1 customer unreachable
+
+    private fun startUnreachable() {
+        val s = _state.value
+        val order = s.activeOrder ?: return
+        if (s.delivery?.status != OrderStatus.ARRIVED_AT_DROP) {
+            toast(S.ERR_ILLEGAL_STEP, isError = true)
+            return
+        }
+        if (s.unreachable?.orderId == order.id && s.unreachable.isClosed.not()) return
+        // Demo: the 5-minute protocol starts 4:30 in, so stakeholders see the close unlock within 30 s.
+        val startedAt = clock() - if (repo.isDemo) DEMO_UNREACHABLE_HEAD_START_MS else 0L
+        _state.update { it.copy(unreachable = UnreachableProtocolStateMachine.start(order.id, startedAt), showPinSheet = false) }
+        ensureClockTicker()
+    }
+
+    private fun reduceUnreachable(command: UnreachableCommand): Boolean {
+        val current = _state.value.unreachable ?: return false
+        return when (val r = UnreachableProtocolStateMachine.reduce(current, command)) {
+            is UnreachableResult.Ok -> {
+                _state.update { it.copy(unreachable = r.state, nowMs = clock()) }
+                true
+            }
+            is UnreachableResult.Rejected -> {
+                when (r.error) {
+                    UnreachableError.PHOTO_WITHOUT_GPS, UnreachableError.BLANK_PHOTO -> toast(S.UNREACHABLE_PHOTO, isError = true)
+                    UnreachableError.CHECKLIST_INCOMPLETE, UnreachableError.TIMER_NOT_ELAPSED -> toast(S.UNREACHABLE_INCOMPLETE, isError = true)
+                    UnreachableError.ALREADY_CLOSED -> Unit
+                }
+                false
+            }
+        }
+    }
+
+    private fun sendUnreachablePing() {
+        val order = _state.value.activeOrder ?: return
+        val alreadySent = _state.value.unreachable?.pingSentAtEpochMs != null
+        if (!reduceUnreachable(UnreachableCommand.SendPing(clock())) || alreadySent) return
+        val text = RiderStrings.get(_state.value.lang, S.QC_REACHED)
+        viewModelScope.launch {
+            // Best effort: the audit already holds the ping timestamp.
+            repo.sendQuickMessage(order.id, QuickMessageRequest(UNREACHABLE_PING_PRESET, text))
+        }
+    }
+
+    private fun attachGatePhoto(uri: String) {
+        val order = _state.value.activeOrder ?: return
+        viewModelScope.launch {
+            val fix = currentLocation() ?: if (repo.isDemo) GeoPoint(order.drop.lat, order.drop.lng) else null
+            reduceUnreachable(UnreachableCommand.AttachGatePhoto(uri, fix?.lat, fix?.lng, clock()))
+        }
+    }
+
+    private fun closeUnreachable(resolution: UnreachableResolution) {
+        val s = _state.value
+        if (s.actionBusy) return
+        val before = s.unreachable ?: return
+        val order = s.batch?.slot(before.orderId)?.order ?: s.activeOrder?.takeIf { it.id == before.orderId } ?: return
+        val now = clock()
+        val closed = when (val r = UnreachableProtocolStateMachine.reduce(before, UnreachableCommand.Close(resolution, now))) {
+            is UnreachableResult.Ok -> r.state
+            is UnreachableResult.Rejected -> {
+                toast(S.UNREACHABLE_INCOMPLETE, isError = true)
+                return
+            }
+        }
+        val eventId = OfflineActionQueue.newEventId()
+        val audit = UnreachableProtocolStateMachine.auditPayload(closed, now, eventId)
+        _state.update { it.copy(unreachable = closed, actionBusy = true) }
+        viewModelScope.launch {
+            when (val result = repo.closeUnreachable(order.id, audit)) {
+                is RiderResult.Success -> finishUnreachable(order, synced = true)
+                is RiderResult.Failure -> when (result.error) {
+                    RiderError.Network -> {
+                        enqueueSafely(
+                            QueuedAction(
+                                clientEventId = eventId,
+                                orderId = order.id,
+                                type = QueuedActionType.UNREACHABLE_CLOSED,
+                                atEpochMs = now,
+                                lat = audit.gateLat,
+                                lng = audit.gateLng,
+                                unreachableAudit = audit,
+                            ),
+                        )
+                        toast(S.NETWORK_OFFLINE)
+                        finishUnreachable(order, synced = false)
+                    }
+                    else -> {
+                        _state.update { it.copy(unreachable = before, actionBusy = false) }
+                        handleFailure(result.error)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Penalty-free close: the trip pays its upfront payout, no cash is collected, the next drop takes focus. */
+    private fun finishUnreachable(order: RiderOrder, synced: Boolean) {
+        val now = clock()
+        _state.update { s ->
+            val base = s.earnings ?: Earnings(todayTrips = 0, todayEarnings = 0, onTimeStreak = 0)
+            val trip = TripRecord(
+                orderId = order.id,
+                orderNumber = order.orderNumber,
+                area = order.drop.area,
+                completedAt = now,
+                amount = order.payout,
+                distanceKm = order.distanceKm,
+                onTime = true,
+                paymentMode = PaymentCollectedMode.PREPAID,
+            )
+            val earnings = base.copy(
+                todayTrips = base.todayTrips + 1,
+                todayEarnings = base.todayEarnings + order.payout,
+                kmRiddenToday = base.kmRiddenToday + order.distanceKm,
+                kmRiddenWeek = base.kmRiddenWeek + order.distanceKm,
+                trips = listOf(trip) + base.trips.filterNot { it.orderId == order.id },
+            )
+            val batch = s.batch
+            val remaining = batch?.let { b ->
+                val cancelled = (BatchOrderCoordinator.apply(b, order.id, DeliveryCommand.Cancel) as? BatchResult.Ok)?.state
+                    ?: BatchOrderCoordinator.remove(b, listOf(order.id))
+                cancelled?.takeUnless { r -> r.slots.all { it.isClosed } }
+            }
+            s.withBatch(remaining).copy(
+                earnings = earnings,
+                unreachable = null,
+                actionBusy = false,
+                showPinSheet = false,
+                deliveryError = null,
+            )
+        }
+        toast(S.UNREACHABLE_CLOSED)
+        updateTracking()
+        loadGateNotes()
+        if (synced) {
+            viewModelScope.launch {
+                val r = repo
+                refreshEarnings(r, keepIfBehind = true)
+                if (_state.value.activeOrder == null) refreshKitchenPulse(r)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.1 help, SOS & relay
+
+    private fun sendEscalation(reason: EscalationReason) {
+        val s = _state.value
+        if (s.escalation?.state == EscalationState.SENT && s.escalation.ticketId.isEmpty()) return
+        val manager = s.rider?.managerPhone.orEmpty()
+        _state.update {
+            it.copy(
+                escalation = com.sandos.rider.data.api.ManagerEscalationStatus(
+                    ticketId = "",
+                    orderId = s.activeOrder?.id,
+                    reason = reason,
+                    state = EscalationState.SENT,
+                    createdAtEpochMs = clock(),
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val location = currentLocation()
+            val request = ManagerEscalationRequest(
+                orderId = s.activeOrder?.id,
+                reason = reason,
+                lat = location?.lat,
+                lng = location?.lng,
+                branchManagerPhone = manager,
+                clientEventId = OfflineActionQueue.newEventId(),
+            )
+            when (val result = repo.escalate(request)) {
+                is RiderResult.Success -> {
+                    _state.update { it.copy(escalation = result.data) }
+                    val ack = result.data.acknowledgedBy
+                    if (ack != null) toast(S.ESCALATE_ACK, ack) else toast(S.ESCALATE_SENT, result.data.ticketId)
+                }
+                is RiderResult.Failure -> {
+                    _state.update { it.copy(escalation = null) }
+                    handleFailure(result.error)
+                }
+            }
+        }
+    }
+
+    private fun triggerSos() {
+        val s = _state.value
+        val last = s.sosSentAtMs
+        if (last != null && clock() - last < SOS_DEBOUNCE_MS) return
+        viewModelScope.launch {
+            val location = currentLocation()
+            val request = SosAlertRequest(location?.lat, location?.lng, s.activeOrder?.id, OfflineActionQueue.newEventId())
+            when (val result = repo.sos(request)) {
+                is RiderResult.Success -> {
+                    _state.update { it.copy(sosSentAtMs = clock()) }
+                    toast(S.SOS_SENT)
+                }
+                is RiderResult.Failure -> handleFailure(result.error)
+            }
+        }
+    }
+
+    private fun requestRelay(reason: BreakdownReason) {
+        val s = _state.value
+        val batch = s.batch ?: return toast(S.ERR_ILLEGAL_STEP, isError = true)
+        val open = batch.slots.filter { !it.isClosed }
+        val cod = open.filter { it.order.isCod }.sumOf { it.order.codAmount }
+        val now = clock()
+        val requested = when (val t = RelayHandoverEngine.reduce(s.relay ?: RelayHandoverEngine.idle(), RelayCommand.Request(reason, open.map { it.order.id }, cod), now)) {
+            is RelayTransition.Ok -> t.state
+            is RelayTransition.Rejected -> return toast(S.ERR_ILLEGAL_STEP, isError = true)
+        }
+        _state.update { it.copy(relay = requested) }
+        viewModelScope.launch {
+            val location = currentLocation()
+            val request = BreakdownRelayRequest(
+                orderId = s.activeOrder?.id ?: requested.orderIds.first(),
+                orderIds = requested.orderIds,
+                reason = reason,
+                riderLat = location?.lat,
+                riderLng = location?.lng,
+                clientEventId = OfflineActionQueue.newEventId(),
+            )
+            when (val result = repo.requestRelay(request)) {
+                is RiderResult.Success -> {
+                    val current = _state.value.relay ?: return@launch
+                    val t = RelayHandoverEngine.reduce(current, RelayCommand.Assigned(result.data), clock())
+                    if (t is RelayTransition.Ok) {
+                        _state.update { it.copy(relay = t.state) }
+                        speak(VoiceCue.RELAY_ASSIGNED, extra = t.state.handoverCode)
+                    }
+                }
+                is RiderResult.Failure -> {
+                    _state.update { it.copy(relay = null) }
+                    handleFailure(result.error)
+                }
+            }
+        }
+    }
+
+    private fun confirmRelay(code: String) {
+        val s = _state.value
+        val relay = s.relay ?: return
+        val relayId = relay.relayId ?: return
+        val handedOver = when (val t = RelayHandoverEngine.reduce(relay, RelayCommand.ConfirmHandover(code), clock())) {
+            is RelayTransition.Ok -> t.state
+            is RelayTransition.Rejected -> return toast(
+                if (t.error == RelayError.CODE_MISMATCH || t.error == RelayError.CODE_FORMAT) S.RELAY_CODE_HINT else S.ERR_ILLEGAL_STEP,
+                isError = true,
+            )
+        }
+        viewModelScope.launch {
+            when (val result = repo.confirmRelay(relayId, code.trim())) {
+                is RiderResult.Success -> {
+                    _state.update { st ->
+                        val remaining = st.batch?.let { b -> BatchOrderCoordinator.remove(b, handedOver.orderIds) }
+                        st.withBatch(remaining).copy(relay = handedOver, showPinSheet = false, deliveryError = null)
+                    }
+                    toast(S.RELAY_DONE)
+                    updateTracking()
+                }
+                is RiderResult.Failure -> handleFailure(result.error)
+            }
+        }
+    }
+
+    private fun cancelRelay() {
+        val relay = _state.value.relay ?: return
+        val t = RelayHandoverEngine.reduce(relay, RelayCommand.Cancel, clock())
+        _state.update { it.copy(relay = if (t is RelayTransition.Ok) null else it.relay) }
+    }
+
+    // ------------------------------------------------------------------ v1.1 shift controls
+
+    /** Offers are held back during a break (streak protected) and, when heading home, unless they lead home. */
+    private fun offerAllowed(s: RiderUiState, offer: DispatchOffer): Boolean {
+        val now = clock()
+        if (ShiftControlsReducer.suppressesOffers(s.shift, now)) return false
+        val branch = offer.order.branch
+        return offer.allOrders.all { o ->
+            ShiftControlsReducer.isTowardsHome(s.shift, branch.lat, branch.lng, o.drop.lat, o.drop.lng)
+        }
+    }
+
+    private fun startBreak(reason: BreakReason) {
+        val s = _state.value
+        when (val r = ShiftControlsReducer.startBreak(s.shift, reason, clock(), hasActiveOrder = s.activeOrder != null)) {
+            is ShiftResult.Ok -> {
+                offerTicker?.cancel()
+                offerTicker = null
+                _state.update { it.copy(shift = r.state, incomingOffer = null, offerSecondsLeft = 0, available = emptyList()) }
+                ensureClockTicker()
+                viewModelScope.launch { repo.startBreak(BreakRequest(reason, ShiftControlsReducer.BREAK_MINUTES)) }
+            }
+            is ShiftResult.Rejected -> shiftErrorToast(r.error)
+        }
+    }
+
+    private fun endBreak() {
+        when (val r = ShiftControlsReducer.endBreak(_state.value.shift)) {
+            is ShiftResult.Ok -> {
+                _state.update { it.copy(shift = r.state) }
+                onBreakFinished()
+            }
+            is ShiftResult.Rejected -> shiftErrorToast(r.error)
+        }
+    }
+
+    private fun onBreakFinished() {
+        viewModelScope.launch {
+            val r = repo
+            r.endBreak()
+            if (_state.value.duty == DutyStatus.ONLINE && _state.value.activeOrder == null) loadAvailable(r)
+        }
+    }
+
+    private fun setHeadingHome(enabled: Boolean) {
+        when (val r = ShiftControlsReducer.setHeadingHome(_state.value.shift, enabled)) {
+            is ShiftResult.Ok -> persistShift(r.state)
+            is ShiftResult.Rejected -> shiftErrorToast(r.error)
+        }
+    }
+
+    private fun setHomeArea(name: String, lat: Double?, lng: Double?) {
+        persistShift(ShiftControlsReducer.setHomeArea(_state.value.shift, name, lat, lng))
+    }
+
+    private fun persistShift(shift: ShiftControlsState) {
+        _state.update { it.copy(shift = shift) }
+        updateSettings { ShiftControlsReducer.toSettings(shift, it) }
+        viewModelScope.launch {
+            repo.setHeadingHome(HeadingHomeRequest(shift.headingHomeEnabled, shift.homeAreaName, shift.homeLat, shift.homeLng))
+        }
+    }
+
+    private fun shiftErrorToast(error: ShiftError) = when (error) {
+        ShiftError.BREAK_LIMIT_REACHED -> toast(S.BREAK_LIMIT, isError = true)
+        ShiftError.HOME_AREA_MISSING -> toast(S.HOME_AREA, isError = true)
+        ShiftError.ACTIVE_ORDER, ShiftError.ALREADY_ON_BREAK, ShiftError.NOT_ON_BREAK -> toast(S.ERR_ILLEGAL_STEP, isError = true)
+    }
+
+    // ------------------------------------------------------------------ v1.1 earnings & pulse
+
+    private suspend fun refreshKitchenPulse(r: RiderRepository) {
+        val s = _state.value
+        if (s.duty != DutyStatus.ONLINE || s.activeOrder != null) {
+            if (s.kitchenPulse != null) _state.update { it.copy(kitchenPulse = null) }
+            return
+        }
+        val result = r.kitchenPulse()
+        if (result is RiderResult.Success) _state.update { if (it.activeOrder == null) it.copy(kitchenPulse = result.data) else it }
+    }
+
+    private fun setFuelRate(rate: Double) {
+        if (!rate.isFinite() || rate <= 0.0 || rate > NetProfitCalculator.MAX_FUEL_RATE) {
+            toast(S.ERR_GENERIC, isError = true)
+            return
+        }
+        _state.update { it.copy(fuelRatePerKm = rate) }
+        updateSettings { it.copy(fuelRatePerKm = rate) }
+    }
+
+    private fun exportStatement() {
+        val s = _state.value
+        if (s.statementExport == StatementExport.Working) return
+        val exporter = statementExporter
+        if (exporter == null) {
+            _state.update { it.copy(statementExport = StatementExport.Failed) }
+            toast(S.STATEMENT_FAILED, isError = true)
+            return
+        }
+        _state.update { it.copy(statementExport = StatementExport.Working) }
+        viewModelScope.launch {
+            val month = YearMonth.now().toString()
+            val statement = when (val result = repo.monthlyStatement(month)) {
+                is RiderResult.Success -> NetProfitCalculator.applyToStatement(result.data, _state.value.fuelRatePerKm)
+                is RiderResult.Failure -> {
+                    _state.update { it.copy(statementExport = StatementExport.Failed) }
+                    handleFailure(result.error)
+                    return@launch
+                }
+            }
+            val exported = try {
+                exporter.export(statement, _state.value.lang)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            exported.fold(
+                onSuccess = { uri ->
+                    _state.update { it.copy(statementExport = StatementExport.Ready(uri)) }
+                    toast(S.STATEMENT_READY)
+                },
+                onFailure = {
+                    _state.update { it.copy(statementExport = StatementExport.Failed) }
+                    toast(S.STATEMENT_FAILED, isError = true)
+                },
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------ v1.1 voice
+
+    private fun speak(cue: VoiceCue, amount: Int? = null, extra: String? = null) {
+        val s = _state.value
+        if (!s.shift.voiceCuesEnabled) return
+        try {
+            voice.announce(cue, s.lang, amount, extra)
+        } catch (e: Exception) {
+            // Voice is a convenience; never let it break a delivery step.
+        }
+    }
+
+    override fun onCleared() {
+        voice.shutdown()
+        super.onCleared()
     }
 
     // ------------------------------------------------------------------ comms & vault
@@ -912,6 +1800,12 @@ class RiderViewModel(
         private const val DEMO_PIN = "0000"
         private const val DEMO_SWITCH_TIMEOUT_MS = 5_000L
         private const val LOGOUT_DUTY_TIMEOUT_MS = 3_000L
+        private const val BREAK_WARNING_SEC = 60
+        private const val SOS_DEBOUNCE_MS = 10_000L
+        private const val MAX_GATE_NOTE_CHARS = 160
+        private const val UNREACHABLE_PING_PRESET = "UNREACHABLE_PING"
+        /** Demo only: the unreachable protocol opens 4:30 into its 5-minute timer. */
+        private const val DEMO_UNREACHABLE_HEAD_START_MS = 270_000L
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -923,6 +1817,8 @@ class RiderViewModel(
                     connectivity = container.connectivity.isOnline,
                     tracking = container.tracking,
                     locationProvider = { container.lastKnownLocation() },
+                    voice = container.newVoiceAnnouncer(),
+                    statementExporter = container.statementExporter,
                 )
             }
         }

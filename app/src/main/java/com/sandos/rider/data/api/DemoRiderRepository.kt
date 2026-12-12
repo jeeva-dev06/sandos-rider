@@ -1,6 +1,9 @@
 package com.sandos.rider.data.api
 
 import com.sandos.rider.domain.DeliveryPinHash
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -24,10 +27,15 @@ import kotlinx.coroutines.sync.withLock
  * Going online produces a scripted dispatch offer after ~4 s (hero order SND-1042 first), accepting it starts a
  * ~20 s kitchen (KDS) script, and each delivery updates earnings and the COD cash shift before the next offer
  * arrives. All demo delivery PINs are [DEMO_PIN].
+ *
+ * With [DemoScenario.CORRIDOR_BATCH] the first offer is a two-order OMR corridor batch (ORANGE + TEAL bags), and
+ * every v1.1 route (gate notes, wait-pay, unreachable audit, escalation, SOS, relay, breaks, kitchen pulse, monthly
+ * statement) answers from scripted fixtures so the whole rider-first flow can be shown end to end.
  */
 class DemoRiderRepository(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val scenario: DemoScenario = DemoScenario.CLASSIC,
 ) : RiderRepository {
 
     override val isDemo: Boolean = true
@@ -40,10 +48,16 @@ class DemoRiderRepository(
     // ---- state, guarded by [mutex]
     private var duty: DutyState = DutyState(DutyStatus.OFFLINE, BRANCH.id, clock())
     private var pendingOffer: DispatchOffer? = null
-    private var activeOrder: RiderOrder? = null
+    private val active = LinkedHashMap<String, RiderOrder>()
     private var offerJob: Job? = null
-    private var kitchenJob: Job? = null
+    private val kitchenJobs = HashMap<String, Job>()
     private var offerSequence = 0
+    private var batchOffered = false
+    private val gateNoteStore = HashMap<String, List<GateNote>>()
+    private val relays = HashMap<String, RelayHandover>()
+    private var breakStatus = BreakStatus(isOnBreak = false)
+    private var headingHome = HeadingHomeRequest(enabled = false)
+    private var ticketSequence = 0
     private val processedEvents = HashMap<String, RiderOrder>()
     private val deliveredOrders = HashMap<String, RiderOrder>()
     private var earnings: Earnings = DemoSeed.earnings(clock())
@@ -88,7 +102,7 @@ class DemoRiderRepository(
                 )
             }
             if (online) {
-                if (activeOrder == null && pendingOffer == null && offerJob?.isActive != true) {
+                if (active.isEmpty() && pendingOffer == null && offerJob?.isActive != true && !onBreakLocked()) {
                     scheduleOfferLocked(FIRST_OFFER_DELAY_MS)
                 }
             } else {
@@ -105,7 +119,7 @@ class DemoRiderRepository(
 
     override suspend fun activeOrders(): RiderResult<List<RiderOrder>> {
         latency()
-        return ok(mutex.withLock { listOfNotNull(activeOrder) })
+        return ok(mutex.withLock { active.values.toList() })
     }
 
     override suspend fun availableOrders(): RiderResult<List<DispatchOffer>> {
@@ -116,21 +130,40 @@ class DemoRiderRepository(
     override suspend fun accept(orderId: String): RiderResult<RiderOrder> {
         latency()
         return mutex.withLock {
-            activeOrder?.takeIf { it.id == orderId }?.let { return@withLock ok(it) }
-            val offer = pendingOffer?.takeIf { it.order.id == orderId }
+            active[orderId]?.let { return@withLock ok(it) }
+            val offer = pendingOffer?.takeIf { p -> p.allOrders.any { it.id == orderId } }
                 ?: return@withLock fail(410, "This order is no longer available")
-            pendingOffer = null
-            offerJob?.cancel()
-            offerJob = null
-            val order = offer.order.copy(
+            val accepted = acceptOfferLocked(offer)
+            ok(accepted.first { it.id == orderId })
+        }
+    }
+
+    override suspend fun acceptBatch(offer: DispatchOffer): RiderResult<List<RiderOrder>> {
+        latency()
+        return mutex.withLock {
+            val ids = offer.allOrders.map { it.id }
+            if (ids.isNotEmpty() && ids.all { active.containsKey(it) }) return@withLock ok(ids.mapNotNull { active[it] })
+            val pending = pendingOffer?.takeIf { it.offerId == offer.offerId }
+                ?: return@withLock fail(410, "This batch is no longer available")
+            ok(acceptOfferLocked(pending))
+        }
+    }
+
+    /** Moves every order of [offer] into the active set and starts its kitchen script. Caller holds [mutex]. */
+    private fun acceptOfferLocked(offer: DispatchOffer): List<RiderOrder> {
+        pendingOffer = null
+        offerJob?.cancel()
+        offerJob = null
+        return offer.allOrders.map { source ->
+            val order = source.copy(
                 status = OrderStatus.ASSIGNED,
                 kitchenStatus = KitchenStatus.PREPARING,
                 kitchenStage = "Grilling",
                 kitchenEtaSec = 20,
             )
-            activeOrder = order
+            active[order.id] = order
             startKitchenLocked(order.id)
-            ok(order)
+            order
         }
     }
 
@@ -139,7 +172,7 @@ class DemoRiderRepository(
         mutex.withLock {
             if (pendingOffer?.order?.id == orderId) {
                 pendingOffer = null
-                if (duty.status == DutyStatus.ONLINE && activeOrder == null) {
+                if (duty.status == DutyStatus.ONLINE && active.isEmpty()) {
                     scheduleOfferLocked(NEXT_OFFER_AFTER_REJECT_MS)
                 } else {
                     offerJob?.cancel()
@@ -156,13 +189,12 @@ class DemoRiderRepository(
         latency()
         return mutex.withLock {
             processedEvents[request.clientEventId]?.let { return@withLock ok(it) }
-            val order = activeOrder?.takeIf { it.id == orderId } ?: return@withLock missing(orderId)
+            val order = active[orderId] ?: return@withLock missing(orderId)
             if (order.status != OrderStatus.ASSIGNED && order.status != OrderStatus.AT_KITCHEN) {
                 return@withLock conflict(order)
             }
             if (!request.bagCheckVerified) return@withLock fail(422, "Bag check not verified")
-            kitchenJob?.cancel()
-            kitchenJob = null
+            kitchenJobs.remove(orderId)?.cancel()
             val updated = order.copy(
                 status = OrderStatus.PICKED_UP,
                 kitchenStatus = KitchenStatus.READY,
@@ -170,7 +202,7 @@ class DemoRiderRepository(
                 kitchenEtaSec = null,
                 pickedUpAt = request.atEpochMs.takeIf { it > 0 } ?: clock(),
             )
-            activeOrder = updated
+            active[orderId] = updated
             processedEvents[request.clientEventId] = updated
             ok(updated)
         }
@@ -180,10 +212,10 @@ class DemoRiderRepository(
         latency()
         return mutex.withLock {
             processedEvents[request.clientEventId]?.let { return@withLock ok(it) }
-            val order = activeOrder?.takeIf { it.id == orderId } ?: return@withLock missing(orderId)
+            val order = active[orderId] ?: return@withLock missing(orderId)
             if (order.status != OrderStatus.PICKED_UP) return@withLock conflict(order)
             val updated = order.copy(status = OrderStatus.ARRIVED_AT_DROP)
-            activeOrder = updated
+            active[orderId] = updated
             processedEvents[request.clientEventId] = updated
             ok(updated)
         }
@@ -193,7 +225,7 @@ class DemoRiderRepository(
         latency()
         return mutex.withLock {
             processedEvents[request.clientEventId]?.let { return@withLock ok(it) }
-            val order = activeOrder?.takeIf { it.id == orderId } ?: return@withLock missing(orderId)
+            val order = active[orderId] ?: return@withLock missing(orderId)
             if (order.status != OrderStatus.ARRIVED_AT_DROP) return@withLock conflict(order)
 
             val pin = request.deliveryPin?.trim()?.takeIf { it.isNotEmpty() }
@@ -212,16 +244,9 @@ class DemoRiderRepository(
                 status = OrderStatus.DELIVERED,
                 deliveredAt = request.atEpochMs.takeIf { it > 0 } ?: now,
             )
-            kitchenJob?.cancel()
-            kitchenJob = null
-            activeOrder = null
             processedEvents[request.clientEventId] = delivered
-            deliveredOrders[delivered.id] = delivered
-            earnings = earnings.afterDelivery(delivered, mode, now)
+            finishLocked(delivered, mode, request.waitPay.coerceAtLeast(0), now)
             shift = shift.afterDelivery(delivered, mode, now)
-            if (duty.status == DutyStatus.ONLINE && pendingOffer == null) {
-                scheduleOfferLocked(NEXT_OFFER_AFTER_DELIVERY_MS)
-            }
             ok(delivered)
         }
     }
@@ -248,6 +273,239 @@ class DemoRiderRepository(
         return ok(mutex.withLock { earnings })
     }
 
+    // ------------------------------------------------------------ v1.1 rider-first routes (backend v4.4)
+
+    override suspend fun arrivedAtKitchen(orderId: String, request: KitchenArrivalRequest): RiderResult<RiderOrder> {
+        latency()
+        return mutex.withLock {
+            processedEvents[request.clientEventId]?.let { return@withLock ok(it) }
+            val order = active[orderId] ?: return@withLock missing(orderId)
+            if (order.status != OrderStatus.ASSIGNED && order.status != OrderStatus.AT_KITCHEN) {
+                return@withLock conflict(order)
+            }
+            order.arrivedAtKitchenAt?.let { return@withLock ok(order) }
+            // Corridor demo: the rider has "already" waited 8:15 at the counter, so the wait-pay ticker reads +₹4.
+            val headStart = if (scenario == DemoScenario.CORRIDOR_BATCH) DemoFixturesV11.DEMO_COUNTER_WAIT_MS else 0L
+            val arrivedAt = (request.atEpochMs.takeIf { it > 0 } ?: clock()) - headStart
+            val siblings = active.values.filter { other ->
+                other.id == orderId || (order.batchId != null && other.batchId == order.batchId)
+            }
+            siblings.forEach { sibling ->
+                if (sibling.status == OrderStatus.ASSIGNED || sibling.status == OrderStatus.AT_KITCHEN) {
+                    active[sibling.id] = sibling.copy(status = OrderStatus.AT_KITCHEN, arrivedAtKitchenAt = arrivedAt)
+                }
+            }
+            val updated = active.getValue(orderId)
+            processedEvents[request.clientEventId] = updated
+            ok(updated)
+        }
+    }
+
+    override suspend fun gateNotes(buildingKey: String): RiderResult<List<GateNote>> {
+        latency()
+        return ok(mutex.withLock { gateNotesLocked(buildingKey) })
+    }
+
+    override suspend fun submitGateNote(submit: GateNoteSubmit): RiderResult<GateNote> {
+        latency()
+        if (submit.tags.isEmpty() && submit.note.isBlank()) return fail(422, "Add a tag or a short note")
+        return mutex.withLock {
+            val now = clock()
+            val existing = gateNotesLocked(submit.buildingKey)
+            val match = existing.firstOrNull { it.tags.toSet() == submit.tags.toSet() && it.note.trim() == submit.note.trim() }
+            val saved = match?.copy(verifiedByCount = match.verifiedByCount + 1, updatedAtEpochMs = now)
+                ?: GateNote(
+                    id = "gn-${submit.buildingKey}-${existing.size + 1}",
+                    buildingKey = submit.buildingKey,
+                    buildingName = submit.buildingName,
+                    actualGateLat = submit.actualGateLat,
+                    actualGateLng = submit.actualGateLng,
+                    tags = submit.tags,
+                    note = submit.note.trim(),
+                    verifiedByCount = 1,
+                    updatedAtEpochMs = now,
+                )
+            gateNoteStore[submit.buildingKey] = (listOf(saved) + existing.filterNot { it.id == saved.id })
+                .sortedByDescending { it.verifiedByCount }
+            ok(saved)
+        }
+    }
+
+    override suspend fun closeUnreachable(orderId: String, audit: UnreachableAudit): RiderResult<RiderOrder> {
+        latency()
+        return mutex.withLock {
+            audit.clientEventId.takeIf { it.isNotBlank() }?.let { id -> processedEvents[id]?.let { return@withLock ok(it) } }
+            val order = active[orderId] ?: return@withLock missing(orderId)
+            if (order.status != OrderStatus.ARRIVED_AT_DROP) return@withLock conflict(order)
+            if (!audit.eligibleForPenaltyFreeClose || audit.callAttemptsCount < 2 || audit.pingSentAtEpochMs == null ||
+                audit.gatePhotoUri.isNullOrBlank()
+            ) {
+                return@withLock fail(422, "Unreachable audit is incomplete")
+            }
+            val now = clock()
+            val closed = order.copy(
+                status = if (audit.resolution == UnreachableResolution.SAFE_DROP_AT_GATE) OrderStatus.DELIVERED else OrderStatus.CANCELLED,
+                deliveredAt = audit.closedAtEpochMs ?: now,
+            )
+            audit.clientEventId.takeIf { it.isNotBlank() }?.let { processedEvents[it] = closed }
+            // Penalty-free: the rider keeps the full upfront payout; no cash is collected.
+            finishLocked(closed, if (order.isCod) PaymentCollectedMode.COD_CASH else PaymentCollectedMode.PREPAID, 0, now)
+            ok(closed)
+        }
+    }
+
+    override suspend fun escalate(request: ManagerEscalationRequest): RiderResult<ManagerEscalationStatus> {
+        latency()
+        delay(ESCALATION_ACK_MS)
+        val ticket = mutex.withLock { ++ticketSequence }
+        return ok(
+            ManagerEscalationStatus(
+                ticketId = "esc-${1000 + ticket}",
+                orderId = request.orderId,
+                reason = request.reason,
+                state = EscalationState.ACKNOWLEDGED,
+                acknowledgedBy = DemoFixturesV11.SHIFT_LEAD_NAME,
+                createdAtEpochMs = clock(),
+            ),
+        )
+    }
+
+    override suspend fun sos(request: SosAlertRequest): RiderResult<Unit> {
+        latency()
+        return ok(Unit)
+    }
+
+    override suspend fun requestRelay(request: BreakdownRelayRequest): RiderResult<RelayHandover> {
+        latency()
+        delay(RELAY_ASSIGN_MS)
+        return mutex.withLock {
+            val ids = request.orderIds.ifEmpty { listOf(request.orderId) }
+            if (ids.none { active.containsKey(it) }) return@withLock fail(404, "No active order to hand over")
+            val relay = RelayHandover(
+                relayId = "relay-${relays.size + 1}",
+                orderId = request.orderId,
+                orderIds = ids,
+                reason = request.reason,
+                handoverCode = (1000 + Random.nextInt(9000)).toString(),
+                incomingRiderName = DemoFixturesV11.RELAY_RIDER_NAME,
+                incomingRiderPhone = DemoFixturesV11.RELAY_RIDER_PHONE,
+                incomingRiderEtaMins = DemoFixturesV11.RELAY_RIDER_ETA_MINS,
+                status = RelayStatus.RELAY_ASSIGNED,
+            )
+            relays[relay.relayId] = relay
+            ok(relay)
+        }
+    }
+
+    override suspend fun relayStatus(relayId: String): RiderResult<RelayHandover> {
+        latency()
+        return mutex.withLock { relays[relayId]?.let { ok(it) } ?: fail(404, "Relay not found") }
+    }
+
+    override suspend fun confirmRelay(relayId: String, handoverCode: String): RiderResult<RelayHandover> {
+        latency()
+        return mutex.withLock {
+            val relay = relays[relayId] ?: return@withLock fail(404, "Relay not found")
+            if (relay.status == RelayStatus.HANDED_OVER) return@withLock ok(relay)
+            if (relay.status != RelayStatus.RELAY_ASSIGNED) return@withLock fail(409, "Relay is not assigned")
+            if (handoverCode.trim() != relay.handoverCode) return@withLock fail(422, "Wrong handover code")
+            val done = relay.copy(status = RelayStatus.HANDED_OVER)
+            relays[relayId] = done
+            done.orderIds.forEach { id ->
+                kitchenJobs.remove(id)?.cancel()
+                active.remove(id)
+            }
+            ok(done)
+        }
+    }
+
+    override suspend fun startBreak(request: BreakRequest): RiderResult<BreakStatus> {
+        latency()
+        var withdrawn: RiderEvent? = null
+        val result = mutex.withLock {
+            if (onBreakLocked()) return@withLock ok(breakStatus)
+            if (active.isNotEmpty()) return@withLock fail(409, "Finish your active order before a break")
+            if (breakStatus.breaksUsedToday >= MAX_BREAKS_PER_DAY) return@withLock fail(429, "Break limit reached for today")
+            val minutes = request.minutes.coerceIn(1, 15)
+            breakStatus = BreakStatus(
+                isOnBreak = true,
+                breakEndsAtEpochMs = clock() + minutes * 60_000L,
+                reason = request.reason,
+                breaksUsedToday = breakStatus.breaksUsedToday + 1,
+            )
+            offerJob?.cancel()
+            offerJob = null
+            pendingOffer?.let { withdrawn = RiderEvent.OfferWithdrawn(it.offerId) }
+            pendingOffer = null
+            ok(breakStatus)
+        }
+        withdrawn?.let { eventFlow.emit(it) }
+        return result
+    }
+
+    override suspend fun endBreak(): RiderResult<BreakStatus> {
+        latency()
+        return mutex.withLock {
+            breakStatus = breakStatus.copy(isOnBreak = false, breakEndsAtEpochMs = null, reason = null)
+            if (duty.status == DutyStatus.ONLINE && active.isEmpty() && pendingOffer == null) {
+                scheduleOfferLocked(FIRST_OFFER_DELAY_MS)
+            }
+            ok(breakStatus)
+        }
+    }
+
+    override suspend fun setHeadingHome(request: HeadingHomeRequest): RiderResult<Unit> {
+        latency()
+        mutex.withLock { headingHome = request }
+        return ok(Unit)
+    }
+
+    override suspend fun kitchenPulse(): RiderResult<KitchenReturnPulse> {
+        latency()
+        return ok(DemoFixturesV11.kitchenPulse(clock()))
+    }
+
+    override suspend fun monthlyStatement(month: String): RiderResult<MonthlyStatement> {
+        latency()
+        val label = runCatching {
+            YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
+        }.getOrDefault(month)
+        return ok(DemoFixturesV11.monthlyStatement(RIDER, label, clock()))
+    }
+
+    private fun gateNotesLocked(buildingKey: String): List<GateNote> =
+        gateNoteStore.getOrPut(buildingKey) { DemoFixturesV11.gateNotes(buildingKey, clock()) }
+
+    /** True while a demo break is running; an expired break is cleared here. Caller holds [mutex]. */
+    private fun onBreakLocked(): Boolean {
+        val ends = breakStatus.breakEndsAtEpochMs
+        if (breakStatus.isOnBreak && ends != null && clock() >= ends) {
+            breakStatus = breakStatus.copy(isOnBreak = false, breakEndsAtEpochMs = null, reason = null)
+        }
+        return breakStatus.isOnBreak
+    }
+
+    /** CLASSIC rotates the three single offers; CORRIDOR_BATCH opens with the two-order OMR batch. Caller holds [mutex]. */
+    private fun nextOfferLocked(): DispatchOffer {
+        if (scenario == DemoScenario.CORRIDOR_BATCH && !batchOffered) {
+            batchOffered = true
+            offerSequence = maxOf(offerSequence, 2) // SND-1042/1043 belong to the batch
+            return DemoFixturesV11.corridorBatchOffer(clock())
+        }
+        return DemoSeed.offer(offerSequence++, clock())
+    }
+
+    /** Removes a finished order, books its earnings and queues the next offer once the bag is empty. Caller holds [mutex]. */
+    private fun finishLocked(order: RiderOrder, mode: PaymentCollectedMode, waitPay: Int, now: Long) {
+        kitchenJobs.remove(order.id)?.cancel()
+        active.remove(order.id)
+        deliveredOrders[order.id] = order
+        earnings = earnings.afterDelivery(order, mode, waitPay, now)
+        if (duty.status == DutyStatus.ONLINE && active.isEmpty() && pendingOffer == null) {
+            scheduleOfferLocked(NEXT_OFFER_AFTER_DELIVERY_MS)
+        }
+    }
+
     // ------------------------------------------------------------ scripted dispatch
 
     /** Replaces any pending offer timer. Caller must hold [mutex]. */
@@ -256,10 +514,10 @@ class DemoRiderRepository(
         offerJob = scope.launch {
             delay(delayMs)
             val offer = mutex.withLock {
-                if (duty.status != DutyStatus.ONLINE || activeOrder != null || pendingOffer != null) {
+                if (duty.status != DutyStatus.ONLINE || active.isNotEmpty() || pendingOffer != null || onBreakLocked()) {
                     null
                 } else {
-                    DemoSeed.offer(offerSequence++, clock()).also { pendingOffer = it }
+                    nextOfferLocked().also { pendingOffer = it }
                 }
             } ?: return@launch
             eventFlow.emit(RiderEvent.OfferReceived(offer))
@@ -277,7 +535,7 @@ class DemoRiderRepository(
             if (!lapsed) return@launch
             eventFlow.emit(RiderEvent.OfferWithdrawn(offer.offerId))
             mutex.withLock {
-                if (duty.status == DutyStatus.ONLINE && activeOrder == null && pendingOffer == null) {
+                if (duty.status == DutyStatus.ONLINE && active.isEmpty() && pendingOffer == null) {
                     scheduleOfferLocked(NEXT_OFFER_AFTER_LAPSE_MS)
                 }
             }
@@ -286,15 +544,15 @@ class DemoRiderRepository(
 
     /** Plays the KDS script for an accepted order: Grilling 20→16→12 s, Packing 8→4 s, then Ready. Caller holds [mutex]. */
     private fun startKitchenLocked(orderId: String) {
-        kitchenJob?.cancel()
-        kitchenJob = scope.launch {
+        kitchenJobs.remove(orderId)?.cancel()
+        kitchenJobs[orderId] = scope.launch {
             for (step in KITCHEN_SCRIPT) {
                 delay(KITCHEN_STEP_MS)
                 val update = mutex.withLock {
-                    val current = activeOrder
-                        ?.takeIf { it.id == orderId && (it.status == OrderStatus.ASSIGNED || it.status == OrderStatus.AT_KITCHEN) }
+                    val current = active[orderId]
+                        ?.takeIf { it.status == OrderStatus.ASSIGNED || it.status == OrderStatus.AT_KITCHEN }
                         ?: return@withLock null
-                    activeOrder = current.copy(
+                    active[orderId] = current.copy(
                         kitchenStatus = step.status,
                         kitchenStage = step.stage,
                         kitchenEtaSec = step.etaSec,
@@ -308,7 +566,7 @@ class DemoRiderRepository(
 
     // ------------------------------------------------------------ bookkeeping
 
-    private fun Earnings.afterDelivery(order: RiderOrder, mode: PaymentCollectedMode, now: Long): Earnings {
+    private fun Earnings.afterDelivery(order: RiderOrder, mode: PaymentCollectedMode, waitPay: Int, now: Long): Earnings {
         val base = minOf(BASE_PAY_PER_TRIP, order.payout)
         val distancePay = order.payout - base
         val deliveredAt = order.deliveredAt ?: now
@@ -320,14 +578,17 @@ class DemoRiderRepository(
             orderNumber = order.orderNumber,
             area = order.drop.area,
             completedAt = deliveredAt,
-            amount = order.payout,
+            amount = order.payout + waitPay,
             distanceKm = order.distanceKm,
             onTime = onTime,
             paymentMode = mode,
         )
         return copy(
             todayTrips = tripCount,
-            todayEarnings = todayEarnings + order.payout,
+            todayEarnings = todayEarnings + order.payout + waitPay,
+            todayWaitPay = todayWaitPay + waitPay,
+            kmRiddenToday = kmRiddenToday + order.distanceKm,
+            kmRiddenWeek = kmRiddenWeek + order.distanceKm,
             onTimeStreak = if (onTime) onTimeStreak + 1 else 0,
             todayBreakdown = todayBreakdown.copy(
                 basePay = todayBreakdown.basePay + base,
@@ -338,7 +599,7 @@ class DemoRiderRepository(
                 distancePay = weekBreakdown.distancePay + distancePay,
             ),
             week = week.map {
-                if (it.dateIso == todayIso) it.copy(amount = it.amount + order.payout, trips = it.trips + 1) else it
+                if (it.dateIso == todayIso) it.copy(amount = it.amount + order.payout + waitPay, trips = it.trips + 1) else it
             },
             incentives = incentives.map {
                 if (it.id == DemoSeed.INCENTIVE_TRIPS_ID) it.copy(progress = minOf(it.target, tripCount)) else it
@@ -397,6 +658,9 @@ class DemoRiderRepository(
         private const val OFFER_GRACE_SEC = 3
         private const val KITCHEN_STEP_MS = 4_000L
         private const val BASE_PAY_PER_TRIP = 35
+        private const val ESCALATION_ACK_MS = 1_200L
+        private const val RELAY_ASSIGN_MS = 900L
+        private const val MAX_BREAKS_PER_DAY = 3
 
         val BRANCH = Branch(
             id = "br-tpk",
@@ -509,6 +773,11 @@ private object DemoSeed {
                 ),
             ),
             trips = openingTrips(now),
+            kmRiddenToday = DemoFixturesV11.KM_RIDDEN_TODAY,
+            kmRiddenWeek = DemoFixturesV11.KM_RIDDEN_WEEK,
+            onlineMinutesToday = DemoFixturesV11.ONLINE_MINUTES_TODAY,
+            onlineMinutesWeek = DemoFixturesV11.ONLINE_MINUTES_WEEK,
+            todayWaitPay = DemoFixturesV11.TODAY_WAIT_PAY,
         )
     }
 

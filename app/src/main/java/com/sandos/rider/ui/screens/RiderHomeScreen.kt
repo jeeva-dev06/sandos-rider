@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import com.sandos.rider.ui.components.ReturnToKitchenPulseCard
+import com.sandos.rider.ui.components.ShiftControlsPanel
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,6 +120,15 @@ fun RiderHomeScreen(
         }
 
         item { SnapshotCard(state) }
+
+        if (online) {
+            item { ShiftControlsPanel(shift = state.shift, nowMs = state.nowMs, onAction = onAction) }
+        }
+
+        val pulse = state.kitchenPulse
+        if (online && state.activeOrder == null && pulse != null && !state.shift.isOnBreak) {
+            item { ReturnToKitchenPulseCard(pulse) }
+        }
 
         state.activeOrder?.let { order ->
             item { AssignedOrderCard(order, onOpenActive) }

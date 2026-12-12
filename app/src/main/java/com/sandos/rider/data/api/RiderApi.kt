@@ -5,6 +5,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 /**
  * Retrofit binding of the sandos-backend v4.x rider routes (see [RiderRepository]).
@@ -70,4 +71,51 @@ interface RiderApi {
 
     @GET("api/v1/rider/earnings")
     suspend fun earnings(): Response<Earnings>
+
+    // ---------------------------------------------------------------- v1.1 (backend v4.4)
+
+    @POST("api/v1/rider/offers/{offerId}/accept-batch")
+    suspend fun acceptBatch(@Path("offerId") offerId: String): Response<List<RiderOrder>>
+
+    @POST("api/v1/rider/orders/{id}/at-kitchen")
+    suspend fun arrivedAtKitchen(@Path("id") orderId: String, @Body body: KitchenArrivalRequest): Response<RiderOrder>
+
+    @GET("api/v1/rider/gate-notes")
+    suspend fun gateNotes(@Query("building_key") buildingKey: String): Response<List<GateNote>>
+
+    @POST("api/v1/rider/gate-notes")
+    suspend fun submitGateNote(@Body body: GateNoteSubmit): Response<GateNote>
+
+    @POST("api/v1/rider/orders/{id}/unreachable")
+    suspend fun closeUnreachable(@Path("id") orderId: String, @Body body: UnreachableAudit): Response<RiderOrder>
+
+    @POST("api/v1/rider/escalations")
+    suspend fun escalate(@Body body: ManagerEscalationRequest): Response<ManagerEscalationStatus>
+
+    @POST("api/v1/rider/sos")
+    suspend fun sos(@Body body: SosAlertRequest): Response<Unit>
+
+    @POST("api/v1/rider/orders/{id}/relay")
+    suspend fun requestRelay(@Path("id") orderId: String, @Body body: BreakdownRelayRequest): Response<RelayHandover>
+
+    @GET("api/v1/rider/relays/{relayId}")
+    suspend fun relayStatus(@Path("relayId") relayId: String): Response<RelayHandover>
+
+    @POST("api/v1/rider/relays/{relayId}/handover")
+    suspend fun confirmRelay(@Path("relayId") relayId: String, @Body body: RelayConfirmRequest): Response<RelayHandover>
+
+    @POST("api/v1/rider/break")
+    suspend fun startBreak(@Body body: BreakRequest): Response<BreakStatus>
+
+    @POST("api/v1/rider/break/end")
+    suspend fun endBreak(): Response<BreakStatus>
+
+    @POST("api/v1/rider/heading-home")
+    suspend fun headingHome(@Body body: HeadingHomeRequest): Response<Unit>
+
+    @GET("api/v1/rider/kitchen-pulse")
+    suspend fun kitchenPulse(): Response<KitchenReturnPulse>
+
+    @GET("api/v1/rider/statements/monthly")
+    suspend fun monthlyStatement(@Query("month") month: String): Response<MonthlyStatement>
 }

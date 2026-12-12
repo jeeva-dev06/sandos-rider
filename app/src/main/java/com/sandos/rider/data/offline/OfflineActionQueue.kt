@@ -6,6 +6,7 @@ import com.sandos.rider.data.api.PaymentCollectedMode
 import com.sandos.rider.data.api.PickupRequest
 import com.sandos.rider.data.api.RiderError
 import com.sandos.rider.data.api.RiderResult
+import com.sandos.rider.data.api.UnreachableAudit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +29,7 @@ import java.util.UUID
 
 /** Delivery lifecycle steps that must reach the backend even if the network drops. */
 @Serializable
-enum class QueuedActionType { PICKED_UP, ARRIVED, DELIVERED }
+enum class QueuedActionType { PICKED_UP, ARRIVED, DELIVERED, UNREACHABLE_CLOSED }
 
 /**
  * A lifecycle call captured while offline. [clientEventId] is sent to the backend so a replay of
@@ -48,6 +49,10 @@ data class QueuedAction(
     val paymentCollectedMode: PaymentCollectedMode? = null,
     val collectedAmount: Int = 0,
     val attempts: Int = 0,
+    /** v1.1: wait-pay accrued at the counter (DELIVERED only). */
+    val waitPay: Int = 0,
+    /** v1.1: immutable unreachable-protocol evidence (UNREACHABLE_CLOSED only). */
+    val unreachableAudit: UnreachableAudit? = null,
 )
 
 /** Result of trying to send one [QueuedAction]. */
@@ -241,6 +246,7 @@ fun QueuedAction.toDeliverRequest(): DeliverRequest = DeliverRequest(
     lat = lat,
     lng = lng,
     atEpochMs = atEpochMs,
+    waitPay = waitPay,
 )
 
 /**

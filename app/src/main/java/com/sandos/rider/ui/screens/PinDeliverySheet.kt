@@ -56,6 +56,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.sandos.rider.BuildConfig
 import com.sandos.rider.data.api.PaymentCollectedMode
+import com.sandos.rider.ui.components.ChangeHelperBar
 import com.sandos.rider.data.api.PaymentMode
 import com.sandos.rider.data.api.RiderOrder
 import com.sandos.rider.domain.DeliveryContext
@@ -322,6 +323,8 @@ private fun PaymentSection(order: RiderOrder, selected: PaymentCollectedMode?, o
                         color = c.emerald,
                     )
                 }
+                Spacer(Modifier.height(10.dp))
+                ChangeHelperBar(orderAmount = order.codAmount, modifier = Modifier.fillMaxWidth())
             }
             else -> Unit
         }

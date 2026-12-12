@@ -68,6 +68,7 @@ import com.sandos.rider.ui.RiderAction
 import com.sandos.rider.ui.RiderUiState
 import com.sandos.rider.ui.theme.SandosRiderTheme
 import com.sandos.rider.ui.theme.SandosTheme
+import com.sandos.rider.ui.components.NetProfitEarningsCard
 import com.sandos.rider.util.Format
 
 /** Earnings: today / week totals, bar chart, payout breakdown, streak bonus, incentives and trip history. */
@@ -138,6 +139,14 @@ fun EarningsScreen(
                 color = colors.textSecondary,
             )
         }
+
+        NetProfitEarningsCard(
+            today = state.netProfitToday,
+            week = state.netProfitWeek,
+            fuelRatePerKm = state.fuelRatePerKm,
+            export = state.statementExport,
+            onAction = onAction,
+        )
 
         if (earnings.week.isNotEmpty()) {
             SectionCard {
