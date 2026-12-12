@@ -113,6 +113,12 @@ data class RiderUiState(
     val netProfitToday: NetProfit? = null,
     val netProfitWeek: NetProfit? = null,
     val statementExport: StatementExport = StatementExport.Idle,
+
+    // =========================================================== v2.0
+    val dailyGoalNet: Int = 800,
+    val autoSunlightMode: Boolean = false,
+    val keepScreenOnActive: Boolean = true,
+    val selectedChartDayIndex: Int? = null,
 )
 
 sealed interface StatementExport {
@@ -204,4 +210,11 @@ sealed interface RiderAction {
     data class SetFuelRate(val ratePerKm: Double) : RiderAction
     data object ExportMonthlyStatement : RiderAction
     data object StatementHandled : RiderAction
+
+    // v2.0 cockpit & intelligence
+    data class SetDailyGoal(val targetNet: Int) : RiderAction
+    data class SetAutoSunlight(val enabled: Boolean) : RiderAction
+    data class SetKeepScreenOn(val enabled: Boolean) : RiderAction
+    data class SelectEarningsDay(val index: Int) : RiderAction
+    data object TestVoiceCue : RiderAction
 }

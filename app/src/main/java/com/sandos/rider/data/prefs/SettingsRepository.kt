@@ -20,6 +20,10 @@ data class AppSettings(
     val voiceCues: Boolean = true,
     /** Editable fuel cost used for Net Take-Home Profit (₹ per km). */
     val fuelRatePerKm: Double = 2.5,
+    // ---- v2.0 cockpit preferences
+    val dailyGoalNet: Int = 800,
+    val autoSunlightMode: Boolean = false,
+    val keepScreenOnActive: Boolean = true,
 )
 
 /** Persisted app preferences (DataStore in the app, in-memory in tests/previews). */

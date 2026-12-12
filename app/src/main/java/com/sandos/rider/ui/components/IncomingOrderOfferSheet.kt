@@ -65,6 +65,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -135,6 +136,7 @@ internal fun IncomingOrderOfferContent(
     fuelRatePerKm: Double = NetProfitCalculator.DEFAULT_FUEL_RATE,
 ) {
     val c = SandosTheme.colors
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val metrics = remember(offer, fuelRatePerKm) { SmartOfferCalculator.analyze(offer, fuelRatePerKm) }
     var declining by remember(offer.offerId) { mutableStateOf(false) }
@@ -157,6 +159,7 @@ internal fun IncomingOrderOfferContent(
 
     LaunchedEffect(offer.offerId) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        RiderHaptics.perform(context, RiderHapticEvent.NEW_OFFER)
     }
 
     val stops = remember(offer) {

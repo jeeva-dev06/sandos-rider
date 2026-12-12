@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="go_online"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_go_online_short"
+        android:shortcutLongLabel="@string/shortcut_go_online_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sandos.rider.debug"
+            android:targetClass="com.sandos.rider.MainActivity">
+            <extra android:name="com.sandos.rider.extra.SHORTCUT_TARGET" android:value="GO_ONLINE" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="active_delivery"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_active_short"
+        android:shortcutLongLabel="@string/shortcut_active_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sandos.rider.debug"
+            android:targetClass="com.sandos.rider.MainActivity">
+            <extra android:name="com.sandos.rider.extra.SHORTCUT_TARGET" android:value="ACTIVE" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="cash_vault"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_cash_short"
+        android:shortcutLongLabel="@string/shortcut_cash_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sandos.rider.debug"
+            android:targetClass="com.sandos.rider.MainActivity">
+            <extra android:name="com.sandos.rider.extra.SHORTCUT_TARGET" android:value="CASH" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="emergency_sos"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_sos_short"
+        android:shortcutLongLabel="@string/shortcut_sos_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sandos.rider.debug"
+            android:targetClass="com.sandos.rider.MainActivity">
+            <extra android:name="com.sandos.rider.extra.SHORTCUT_TARGET" android:value="SOS" />
+        </intent>
+    </shortcut>
+</shortcuts>

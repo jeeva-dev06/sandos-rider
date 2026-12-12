@@ -51,11 +51,13 @@ import com.sandos.rider.data.offline.QueuedActionType
 import com.sandos.rider.data.prefs.AppSettings
 import com.sandos.rider.data.prefs.SettingsRepository
 import com.sandos.rider.di.AppContainer
+import com.sandos.rider.domain.AutoSunlightResolver
 import com.sandos.rider.domain.BatchError
 import com.sandos.rider.domain.BatchOrderCoordinator
 import com.sandos.rider.domain.BatchResult
 import com.sandos.rider.domain.BatchState
 import com.sandos.rider.domain.CodVaultCalculator
+import com.sandos.rider.domain.DailyGoalCalculator
 import com.sandos.rider.domain.DeliveryCommand
 import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryStateMachine
@@ -138,7 +140,10 @@ class RiderViewModel(
                     it.copy(
                         settingsLoaded = true,
                         lang = s.lang,
-                        darkMode = s.darkMode,
+                        darkMode = AutoSunlightResolver.effectiveDarkMode(s.darkMode, s.autoSunlightMode),
+                        autoSunlightMode = s.autoSunlightMode,
+                        keepScreenOnActive = s.keepScreenOnActive,
+                        dailyGoalNet = s.dailyGoalNet,
                         demoMode = s.demoMode,
                         serverUrl = s.serverUrl,
                         shift = ShiftControlsReducer.fromSettings(s, it.shift),
@@ -189,7 +194,7 @@ class RiderViewModel(
         when (action) {
             // settings
             RiderAction.ToggleLanguage -> updateSettings { it.copy(lang = it.lang.toggled()) }
-            is RiderAction.SetDarkMode -> updateSettings { it.copy(darkMode = action.dark) }
+            is RiderAction.SetDarkMode -> updateSettings { it.copy(darkMode = action.dark, autoSunlightMode = false) }
             is RiderAction.SetDemoMode -> updateSettings { it.copy(demoMode = action.enabled) }
             is RiderAction.SetServerUrl -> updateSettings { it.copy(serverUrl = action.url.trim()) }
 
@@ -267,6 +272,18 @@ class RiderViewModel(
             is RiderAction.SetFuelRate -> setFuelRate(action.ratePerKm)
             RiderAction.ExportMonthlyStatement -> exportStatement()
             RiderAction.StatementHandled -> _state.update { it.copy(statementExport = StatementExport.Idle) }
+
+            // v2.0 cockpit & intelligence
+            is RiderAction.SetDailyGoal -> updateSettings {
+                it.copy(dailyGoalNet = action.targetNet.coerceIn(DailyGoalCalculator.MIN_DAILY_GOAL, DailyGoalCalculator.MAX_DAILY_GOAL))
+            }
+            is RiderAction.SetAutoSunlight -> updateSettings { it.copy(autoSunlightMode = action.enabled) }
+            is RiderAction.SetKeepScreenOn -> updateSettings { it.copy(keepScreenOnActive = action.enabled) }
+            is RiderAction.SelectEarningsDay -> _state.update { it.copy(selectedChartDayIndex = action.index) }
+            RiderAction.TestVoiceCue -> {
+                voice.announce(VoiceCue.NEW_OFFER, _state.value.lang, 133, "0.6 km")
+                toast(S.PROFILE_VOICE_TEST_MSG)
+            }
         }
     }
 

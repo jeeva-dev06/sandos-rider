@@ -125,6 +125,8 @@ import com.sandos.rider.ui.components.GateNotesSheet
 import com.sandos.rider.ui.components.IntelligencePill
 import com.sandos.rider.ui.components.ManagerEscalationSheet
 import com.sandos.rider.ui.components.QrCodeImage
+import com.sandos.rider.ui.components.RiderHapticEvent
+import com.sandos.rider.ui.components.RiderHaptics
 import com.sandos.rider.ui.components.RiderPillShape
 import com.sandos.rider.ui.components.RiderQuickCommBar
 import com.sandos.rider.ui.components.SandosSurfaceCard
@@ -777,6 +779,7 @@ private fun StageAtCounterVerification(
     onAction: (RiderAction) -> Unit,
 ) {
     val c = SandosTheme.colors
+    val context = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -830,7 +833,10 @@ private fun StageAtCounterVerification(
         overrideColor = if (delivery.bagVerified) c.emerald else c.emerald,
         icon = if (delivery.bagVerified) Icons.Rounded.Check else null,
         height = 52.dp,
-        onClick = { onAction(RiderAction.ConfirmBag) },
+        onClick = {
+            RiderHaptics.perform(context, RiderHapticEvent.BAG_VERIFIED)
+            onAction(RiderAction.ConfirmBag)
+        },
     )
 
     if (batch != null && batch.isBatched) {

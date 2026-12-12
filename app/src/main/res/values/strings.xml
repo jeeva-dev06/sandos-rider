@@ -4,4 +4,13 @@
     <string name="app_name" translatable="false">Sandos Rider</string>
     <string name="location_channel_name" translatable="false">Live trip tracking</string>
     <string name="dispatch_channel_name" translatable="false">New delivery offers</string>
+    <string name="live_delivery_channel_name" translatable="false">Active delivery status</string>
+    <string name="shortcut_go_online_short" translatable="false">Go Online</string>
+    <string name="shortcut_go_online_long" translatable="false">Go Online for Orders</string>
+    <string name="shortcut_active_short" translatable="false">Active Order</string>
+    <string name="shortcut_active_long" translatable="false">Open Active Delivery</string>
+    <string name="shortcut_cash_short" translatable="false">Cash Vault</string>
+    <string name="shortcut_cash_long" translatable="false">Open Cash Vault</string>
+    <string name="shortcut_sos_short" translatable="false">SOS Help</string>
+    <string name="shortcut_sos_long" translatable="false">Emergency SOS</string>
 </resources>

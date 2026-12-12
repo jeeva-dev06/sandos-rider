@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
@@ -97,6 +98,7 @@ fun SlideToConfirmBar(
     resetKey: Any? = null,
 ) {
     val colors = SandosTheme.colors
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val currentOnConfirmed by rememberUpdatedState(onConfirmed)
@@ -207,6 +209,7 @@ fun SlideToConfirmBar(
                                 if (slide.pos / maxTravel >= CONFIRM_FRACTION) {
                                     slide.busy = true
                                     offset.animateTo(maxTravel, tween(120))
+                                    RiderHaptics.perform(context, RiderHapticEvent.SLIDE_CONFIRMED)
                                     currentOnConfirmed()
                                     delay(250)
                                     offset.animateTo(0f, spring(Spring.DampingRatioLowBouncy, Spring.StiffnessMedium))

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.sandos.rider.i18n.Lang
@@ -49,6 +50,9 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             prefs[KEY_RAIN_GLOVE] = next.rainGloveMode
             prefs[KEY_VOICE_CUES] = next.voiceCues
             prefs[KEY_FUEL_RATE] = next.fuelRatePerKm
+            prefs[KEY_DAILY_GOAL] = next.dailyGoalNet
+            prefs[KEY_AUTO_SUNLIGHT] = next.autoSunlightMode
+            prefs[KEY_KEEP_SCREEN_ON] = next.keepScreenOnActive
         }
     }
 
@@ -66,6 +70,9 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             rainGloveMode = this[KEY_RAIN_GLOVE] ?: defaults.rainGloveMode,
             voiceCues = this[KEY_VOICE_CUES] ?: defaults.voiceCues,
             fuelRatePerKm = this[KEY_FUEL_RATE] ?: defaults.fuelRatePerKm,
+            dailyGoalNet = this[KEY_DAILY_GOAL] ?: defaults.dailyGoalNet,
+            autoSunlightMode = this[KEY_AUTO_SUNLIGHT] ?: defaults.autoSunlightMode,
+            keepScreenOnActive = this[KEY_KEEP_SCREEN_ON] ?: defaults.keepScreenOnActive,
         )
     }
 
@@ -81,5 +88,8 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val KEY_RAIN_GLOVE = booleanPreferencesKey("rain_glove_mode")
         val KEY_VOICE_CUES = booleanPreferencesKey("voice_cues")
         val KEY_FUEL_RATE = doublePreferencesKey("fuel_rate_per_km")
+        val KEY_DAILY_GOAL = intPreferencesKey("daily_goal_net")
+        val KEY_AUTO_SUNLIGHT = booleanPreferencesKey("auto_sunlight_mode")
+        val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on_active")
     }
 }

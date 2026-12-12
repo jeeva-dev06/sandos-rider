@@ -69,6 +69,8 @@ import com.sandos.rider.i18n.bi
 import com.sandos.rider.i18n.tr
 import com.sandos.rider.ui.RiderAction
 import com.sandos.rider.ui.components.QrCodeImage
+import com.sandos.rider.ui.components.RiderHapticEvent
+import com.sandos.rider.ui.components.RiderHaptics
 import com.sandos.rider.ui.theme.SandosTheme
 import com.sandos.rider.util.Format
 import java.io.File
@@ -188,6 +190,9 @@ fun PinDeliverySheet(
             }
 
             if (verified) {
+                LaunchedEffect(delivery.orderId, verified) {
+                    RiderHaptics.perform(context, RiderHapticEvent.PIN_ACCEPTED)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Check, null, tint = c.emerald, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(6.dp))

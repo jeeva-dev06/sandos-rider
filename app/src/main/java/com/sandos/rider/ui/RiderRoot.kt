@@ -2,12 +2,14 @@ package com.sandos.rider.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,6 +68,7 @@ import com.sandos.rider.i18n.LocalLang
 import com.sandos.rider.i18n.S
 import com.sandos.rider.i18n.tr
 import com.sandos.rider.location.AdaptiveLocationPolicy
+import com.sandos.rider.location.RiderLiveNotification
 import com.sandos.rider.location.RiderLocationService
 import com.sandos.rider.ui.components.IncomingOrderOfferSheet
 import com.sandos.rider.ui.components.RainGloveOverlay
@@ -84,7 +87,12 @@ import com.sandos.rider.ui.theme.SandosTheme
  * dispatch offer overlay, snackbar messages and runtime-permission orchestration.
  */
 @Composable
-fun RiderRoot(viewModel: RiderViewModel, container: AppContainer) {
+fun RiderRoot(
+    viewModel: RiderViewModel,
+    container: AppContainer,
+    shortcutTarget: String? = null,
+    onShortcutHandled: () -> Unit = {},
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
@@ -92,6 +100,10 @@ fun RiderRoot(viewModel: RiderViewModel, container: AppContainer) {
 
     LaunchedEffect(Unit) {
         container.sessionExpired.collect { viewModel.dispatch(RiderAction.Logout) }
+    }
+
+    LaunchedEffect(state.isLoggedIn) {
+        if (!state.isLoggedIn) RiderLiveNotification.cancel(context)
     }
 
     SandosRiderTheme(darkTheme = state.darkMode) {
@@ -104,7 +116,14 @@ fun RiderRoot(viewModel: RiderViewModel, container: AppContainer) {
                 when {
                     !state.settingsLoaded -> Unit // splash screen is still showing
                     !state.isLoggedIn -> RiderLoginScreen(state = state, onAction = viewModel::dispatch)
-                    else -> LoggedInShell(state, viewModel::dispatch, context, container)
+                    else -> LoggedInShell(
+                        state = state,
+                        dispatch = viewModel::dispatch,
+                        context = context,
+                        container = container,
+                        shortcutTarget = shortcutTarget,
+                        onShortcutHandled = onShortcutHandled,
+                    )
                 }
             }
         }
@@ -117,6 +136,8 @@ private fun LoggedInShell(
     dispatch: (RiderAction) -> Unit,
     context: Context,
     container: AppContainer,
+    shortcutTarget: String?,
+    onShortcutHandled: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(RiderTab.HOME) }
     val snackbar = remember { SnackbarHostState() }
@@ -162,6 +183,54 @@ private fun LoggedInShell(
     // Jump to the Active tab as soon as an order is accepted.
     LaunchedEffect(state.activeOrder?.id) {
         if (state.activeOrder != null) tab = RiderTab.ACTIVE
+    }
+    // Live active-delivery ongoing status bar notification (Navigate + Call 1-tap actions).
+    LaunchedEffect(
+        state.activeOrder?.id,
+        state.activeOrder?.status,
+        state.waitPay?.amount,
+        state.lang,
+        state.batch?.focusedOrderId,
+    ) {
+        val active = state.activeOrder
+        val bagColor = state.batch?.slot(active?.id.orEmpty())?.slot?.bagColorTag ?: active?.bagColor
+        RiderLiveNotification.sync(context, active, bagColor, state.waitPay, state.lang)
+    }
+    // Bike-mount screen-wake lock while an active delivery is in progress.
+    val keepAwake = state.activeOrder != null && state.keepScreenOnActive
+    DisposableEffect(keepAwake) {
+        val window = (context as? Activity)?.window
+        if (keepAwake) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    // App shortcut quick-launch dispatch.
+    LaunchedEffect(shortcutTarget) {
+        when (shortcutTarget) {
+            "GO_ONLINE" -> {
+                tab = RiderTab.HOME
+                if (state.duty == DutyStatus.OFFLINE) guardedDispatch(RiderAction.ToggleDuty)
+                onShortcutHandled()
+            }
+            "ACTIVE" -> {
+                tab = RiderTab.ACTIVE
+                onShortcutHandled()
+            }
+            "CASH" -> {
+                tab = RiderTab.CASH
+                onShortcutHandled()
+            }
+            "SOS" -> {
+                tab = if (state.activeOrder != null) RiderTab.ACTIVE else RiderTab.HOME
+                dispatch(RiderAction.TriggerSos)
+                onShortcutHandled()
+            }
+        }
     }
     // Back to Home after a completed delivery to celebrate the payout.
     LaunchedEffect(state.lastDeliveredPayout) {

@@ -30,12 +30,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -172,7 +172,7 @@ private fun UnreachableProtocolContent(
                     onAction(RiderAction.LogUnreachableCall)
                 }
                 ActionButton(
-                    Icons.Rounded.Send,
+                    Icons.AutoMirrored.Rounded.Send,
                     tr(S.UNREACHABLE_SEND_PING),
                     enabled = state.pingSentAtEpochMs == null,
                 ) { onAction(RiderAction.SendUnreachablePing) }
