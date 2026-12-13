@@ -12,6 +12,7 @@ enum class RiderHapticEvent {
     SLIDE_CONFIRMED,
     BAG_VERIFIED,
     PIN_ACCEPTED,
+    PIN_REJECTED,
     CASH_LIMIT_WARNING,
 }
 
@@ -35,6 +36,8 @@ object RiderHaptics {
                     VibrationEffect.createWaveform(longArrayOf(0, 30, 40, 55), -1)
                 RiderHapticEvent.PIN_ACCEPTED ->
                     VibrationEffect.createWaveform(longArrayOf(0, 40, 35, 90), -1)
+                RiderHapticEvent.PIN_REJECTED ->
+                    VibrationEffect.createWaveform(longArrayOf(0, 60, 45, 90, 45, 60), -1)
                 RiderHapticEvent.CASH_LIMIT_WARNING ->
                     VibrationEffect.createWaveform(longArrayOf(0, 90, 70, 90), -1)
             }

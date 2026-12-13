@@ -35,6 +35,7 @@ import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.LoginResponse
 import com.sandos.rider.data.api.OrderStatus
 import com.sandos.rider.data.api.PaymentCollectedMode
+import com.sandos.rider.data.api.PaymentMode
 import com.sandos.rider.data.api.PickupRequest
 import com.sandos.rider.data.api.QuickMessageRequest
 import com.sandos.rider.data.api.RejectReason
@@ -60,6 +61,7 @@ import com.sandos.rider.domain.CodVaultCalculator
 import com.sandos.rider.domain.DailyGoalCalculator
 import com.sandos.rider.domain.DeliveryCommand
 import com.sandos.rider.domain.DeliveryContext
+import com.sandos.rider.domain.DeliveryError
 import com.sandos.rider.domain.DeliveryStateMachine
 import com.sandos.rider.domain.NetProfitCalculator
 import com.sandos.rider.domain.RelayCommand
@@ -219,10 +221,15 @@ class RiderViewModel(
             RiderAction.ConfirmPickup -> serverStep(DeliveryCommand.PickUp, QueuedActionType.PICKED_UP)
             RiderAction.ConfirmArrived -> serverStep(DeliveryCommand.Arrive, QueuedActionType.ARRIVED)
             RiderAction.OpenPinSheet -> _state.update {
-                if (it.delivery?.status == OrderStatus.ARRIVED_AT_DROP) it.copy(showPinSheet = true) else it
+                if (it.delivery?.status == OrderStatus.ARRIVED_AT_DROP) {
+                    it.copy(showPinSheet = true, deliveryError = null, pinSubmitError = null)
+                } else it
             }
-            RiderAction.DismissPinSheet -> _state.update { it.copy(showPinSheet = false) }
+            RiderAction.DismissPinSheet -> _state.update {
+                it.copy(showPinSheet = false, deliveryError = null, pinSubmitError = null)
+            }
             is RiderAction.EnterPin -> applyLocal(DeliveryCommand.EnterPin(action.pin))
+            RiderAction.ClearPin -> applyLocal(DeliveryCommand.ClearPin)
             is RiderAction.AttachProofPhoto -> applyLocal(DeliveryCommand.AttachPhoto(action.uri))
             is RiderAction.SelectPayment -> applyLocal(DeliveryCommand.CollectPayment(action.mode))
             RiderAction.CompleteDelivery -> serverStep(DeliveryCommand.Complete, QueuedActionType.DELIVERED)
@@ -659,8 +666,9 @@ class RiderViewModel(
                 else -> _state.update { st ->
                     val b = st.batch ?: return@update st
                     val slot = b.slot(order.id) ?: return@update st
-                    val ctx = contextFor(order, slot.delivery)
-                    st.withBatch(b.copy(slots = b.slots.map { if (it.order.id == order.id) it.copy(slot = it.slot.copy(order = order), delivery = ctx) else it }))
+                    val resolved = order.preserveCodFrom(slot.order)
+                    val ctx = contextFor(resolved, slot.delivery)
+                    st.withBatch(b.copy(slots = b.slots.map { if (it.order.id == order.id) it.copy(slot = it.slot.copy(order = resolved), delivery = ctx) else it }))
                 }
             }
             return
@@ -691,11 +699,13 @@ class RiderViewModel(
             }
             else -> {
                 _state.update {
-                    val ctx = contextFor(order, it.delivery)
                     val b = it.batch
-                    if (b != null && b.slot(order.id) != null) {
-                        it.withBatch(b.copy(slots = b.slots.map { sl -> if (sl.order.id == order.id) sl.copy(slot = sl.slot.copy(order = order), delivery = ctx) else sl }))
-                    } else it.copy(activeOrder = order.copy(status = ctx.status), delivery = ctx)
+                    val prevSlot = b?.slot(order.id)?.order ?: it.activeOrder
+                    val resolved = order.preserveCodFrom(prevSlot)
+                    val ctx = contextFor(resolved, it.delivery)
+                    if (b != null && b.slot(resolved.id) != null) {
+                        it.withBatch(b.copy(slots = b.slots.map { sl -> if (sl.order.id == resolved.id) sl.copy(slot = sl.slot.copy(order = resolved), delivery = ctx) else sl }))
+                    } else it.copy(activeOrder = resolved.copy(status = ctx.status), delivery = ctx)
                 }
                 updateTracking()
             }
@@ -810,17 +820,39 @@ class RiderViewModel(
         if (batch == null) {
             val ctx = s.delivery ?: return
             when (val t = DeliveryStateMachine.reduce(ctx, command)) {
-                is Transition.Rejected -> _state.update { it.copy(delivery = t.context, deliveryError = t.error) }
+                is Transition.Rejected -> _state.update {
+                    val isPinErr = t.error == DeliveryError.PIN_MISMATCH || t.error == DeliveryError.PIN_FORMAT
+                    it.copy(
+                        delivery = t.context,
+                        deliveryError = t.error,
+                        pinSubmitError = null,
+                        pinErrorSeq = if (isPinErr) it.pinErrorSeq + 1 else it.pinErrorSeq,
+                    )
+                }
                 is Transition.Ok -> _state.update {
-                    it.copy(delivery = t.context, deliveryError = null, activeOrder = order.copy(status = t.context.status))
+                    it.copy(
+                        delivery = t.context,
+                        deliveryError = null,
+                        pinSubmitError = null,
+                        activeOrder = order.copy(status = t.context.status),
+                    )
                 }
             }
             return
         }
         when (val r = BatchOrderCoordinator.apply(batch, order.id, command)) {
-            is BatchResult.Ok -> _state.update { it.withBatch(r.state).copy(deliveryError = null) }
+            is BatchResult.Ok -> _state.update {
+                it.withBatch(r.state).copy(deliveryError = null, pinSubmitError = null)
+            }
             is BatchResult.Rejected -> {
-                _state.update { it.withBatch(r.state).copy(deliveryError = r.deliveryError) }
+                _state.update {
+                    val isPinErr = r.deliveryError == DeliveryError.PIN_MISMATCH || r.deliveryError == DeliveryError.PIN_FORMAT
+                    it.withBatch(r.state).copy(
+                        deliveryError = r.deliveryError,
+                        pinSubmitError = null,
+                        pinErrorSeq = if (isPinErr) it.pinErrorSeq + 1 else it.pinErrorSeq,
+                    )
+                }
                 r.batchError?.let { batchErrorToast(it, batch, order.id) }
             }
         }
@@ -878,16 +910,27 @@ class RiderViewModel(
         }
         if (type == QueuedActionType.ARRIVED) {
             speak(VoiceCue.ARRIVED)
-            if (prevOrder.isCod) speak(VoiceCue.COD_COLLECT, prevOrder.codAmount)
+            val arrivalCod = DeliveryStateMachine.resolvedCodDue(prevOrder, prevCtx)
+            if (prevOrder.paymentMode == PaymentMode.COD && arrivalCod > 0) speak(VoiceCue.COD_COLLECT, arrivalCod)
         }
 
         viewModelScope.launch {
             val eventId = OfflineActionQueue.newEventId()
             val location = currentLocation()
             val now = stepAt
-            val collectedMode = ctx.collectedMode
-                ?: if (prevOrder.isCod) PaymentCollectedMode.COD_CASH else PaymentCollectedMode.PREPAID
-            val collectedAmount = if (prevOrder.isCod) prevOrder.codAmount else 0
+            val codDue = DeliveryStateMachine.resolvedCodDue(prevOrder, prevCtx)
+            val isCodDue = prevOrder.paymentMode == PaymentMode.COD && codDue > 0
+            val collectedMode = if (isCodDue) {
+                ctx.collectedMode?.takeIf { it == PaymentCollectedMode.COD_CASH || it == PaymentCollectedMode.COD_UPI }
+                    ?: PaymentCollectedMode.COD_CASH
+            } else {
+                PaymentCollectedMode.PREPAID
+            }
+            val collectedAmount = if (isCodDue) codDue else 0
+            val resolvedOrderForFinish = optimistic.copy(
+                paymentMode = if (isCodDue) PaymentMode.COD else PaymentMode.PREPAID,
+                codAmount = collectedAmount,
+            )
             val pin = ctx.enteredPin?.takeIf { ctx.pinVerified }
             val r = repo
             val result: RiderResult<RiderOrder> = when (type) {
@@ -924,24 +967,29 @@ class RiderViewModel(
             when (result) {
                 is RiderResult.Success -> {
                     if (type == QueuedActionType.DELIVERED) {
-                        finishDelivery(optimistic, ctx, synced = true, waitPay = waitPayAmount)
+                        val confirmedCtx = if (ctx.enteredPin != null) ctx.copy(pinVerifiedByBackend = true) else ctx
+                        finishDelivery(resolvedOrderForFinish, confirmedCtx, synced = true, waitPay = waitPayAmount)
                     } else {
                         val server = result.data
                         _state.update {
                             val b = it.batch
                             if (b != null && b.slot(server.id) != null) {
                                 val local = b.slot(server.id)!!.order
-                                val merged = server.copy(
+                                val merged = server.preserveCodFrom(local).copy(
                                     arrivedAtKitchenAt = server.arrivedAtKitchenAt ?: local.arrivedAtKitchenAt,
                                     pickedUpAt = server.pickedUpAt ?: local.pickedUpAt,
                                     payoutBreakdown = server.payoutBreakdown ?: local.payoutBreakdown,
                                 )
                                 it.withBatch(BatchOrderCoordinator.updateOrder(b, merged)).copy(actionBusy = false)
                             } else {
-                                val merged = if (server.id == prevOrder.id && it.activeOrder?.id == prevOrder.id) {
-                                    server.copy(status = it.delivery?.status ?: ctx.status)
-                                } else it.activeOrder
-                                it.copy(activeOrder = merged, actionBusy = false)
+                                val localOrder = it.activeOrder
+                                val merged = if (server.id == prevOrder.id && localOrder?.id == prevOrder.id) {
+                                    server.preserveCodFrom(localOrder).copy(status = it.delivery?.status ?: ctx.status)
+                                } else localOrder
+                                val syncedDelivery = if (merged != null && it.delivery?.orderId == merged.id) {
+                                    DeliveryStateMachine.syncOrderPayment(it.delivery, merged)
+                                } else it.delivery
+                                it.copy(activeOrder = merged, delivery = syncedDelivery, actionBusy = false)
                             }
                         }
                         updateTracking()
@@ -968,22 +1016,42 @@ class RiderViewModel(
                         )
                         toast(S.NETWORK_OFFLINE)
                         if (type == QueuedActionType.DELIVERED) {
-                            finishDelivery(optimistic, ctx, synced = false, waitPay = waitPayAmount)
+                            finishDelivery(resolvedOrderForFinish, ctx, synced = false, waitPay = waitPayAmount)
                         } else {
                             _state.update { it.copy(actionBusy = false) }
                             updateTracking()
                         }
                     }
                     else -> {
+                        val isDeliverFailure = type == QueuedActionType.DELIVERED && result.error != RiderError.Unauthorized
+                        val serverMsg = if (isDeliverFailure) errorText(result.error) else null
+                        val isPinFailure = isDeliverFailure && (
+                            (result.error is RiderError.Http && result.error.code in setOf(400, 422, 429)) ||
+                                result.error is RiderError.Rejected
+                            )
+                        val rolledBackCtx = if (isPinFailure) {
+                            prevCtx.copy(enteredPin = null, pinVerified = false, pinVerifiedByBackend = false)
+                        } else {
+                            prevCtx.copy(pinVerifiedByBackend = false)
+                        }
                         _state.update {
-                            if (prevBatch != null && it.batch?.slot(prevOrder.id) != null) {
-                                it.withBatch(prevBatch).copy(actionBusy = false)
+                            val base = if (prevBatch != null && it.batch?.slot(prevOrder.id) != null) {
+                                val updatedBatch = BatchOrderCoordinator.updateDelivery(prevBatch, prevOrder.id, rolledBackCtx)
+                                it.withBatch(updatedBatch).copy(actionBusy = false)
                             } else if (it.activeOrder?.id == prevOrder.id) {
-                                it.copy(activeOrder = prevOrder, delivery = prevCtx, actionBusy = false)
+                                it.copy(activeOrder = prevOrder, delivery = rolledBackCtx, actionBusy = false)
                             } else it.copy(actionBusy = false)
+                            if (isDeliverFailure) {
+                                base.copy(
+                                    showPinSheet = true,
+                                    deliveryError = if (isPinFailure) DeliveryError.PIN_MISMATCH else base.deliveryError,
+                                    pinSubmitError = serverMsg,
+                                    pinErrorSeq = base.pinErrorSeq + 1,
+                                )
+                            } else base
                         }
                         updateTracking()
-                        handleFailure(result.error)
+                        if (!isDeliverFailure) handleFailure(result.error)
                     }
                 }
             }
@@ -994,17 +1062,19 @@ class RiderViewModel(
     private fun finishDelivery(order: RiderOrder, ctx: DeliveryContext, synced: Boolean, waitPay: Int = 0) {
         val now = clock()
         val onTime = order.promisedBy == 0L || now <= order.promisedBy
-        val collectedMode = ctx.collectedMode
-            ?: if (order.isCod) PaymentCollectedMode.COD_CASH else PaymentCollectedMode.PREPAID
+        val codDue = DeliveryStateMachine.resolvedCodDue(order, ctx)
+        val isCodDue = order.paymentMode == PaymentMode.COD && codDue > 0
+        val collectedMode = ctx.collectedMode?.takeIf { !isCodDue || it != PaymentCollectedMode.PREPAID }
+            ?: if (isCodDue) PaymentCollectedMode.COD_CASH else PaymentCollectedMode.PREPAID
         _state.update { s ->
             var shift: CashShift? = s.cashShift
             var vault = s.vault
-            if (order.isCod && shift != null) {
+            if (isCodDue && shift != null) {
                 val entry = CodLedgerEntry(
                     orderId = order.id,
                     orderNumber = order.orderNumber,
                     customerName = order.customer.name,
-                    amount = order.codAmount,
+                    amount = codDue,
                     mode = collectedMode,
                     collectedAt = now,
                 )
@@ -1040,6 +1110,7 @@ class RiderViewModel(
                 earnings = earnings,
                 lastDeliveredPayout = order.payout + waitPay,
                 deliveryError = null,
+                pinSubmitError = null,
                 showPinSheet = false,
                 actionBusy = false,
                 unreachable = null,
@@ -1052,7 +1123,7 @@ class RiderViewModel(
             viewModelScope.launch {
                 val r = repo
                 refreshEarnings(r, keepIfBehind = true)
-                refreshCashShift(r, mustContainOrderId = if (order.isCod) order.id else null)
+                refreshCashShift(r, mustContainOrderId = if (isCodDue) order.id else null)
                 if (_state.value.activeOrder == null) refreshKitchenPulse(r)
             }
         }
@@ -1083,7 +1154,10 @@ class RiderViewModel(
     private fun contextFor(order: RiderOrder, local: DeliveryContext?): DeliveryContext {
         val prev: DeliveryContext? = local?.takeIf { it.orderId == order.id }
         if (prev != null && order.status.ordinal <= prev.status.ordinal) {
-            return prev.copy(pinSha256 = prev.pinSha256 ?: order.deliveryPinSha256)
+            return DeliveryStateMachine.syncOrderPayment(
+                prev.copy(pinSha256 = prev.pinSha256 ?: order.deliveryPinSha256),
+                order,
+            )
         }
         val started = DeliveryStateMachine.start(order)
         val pastCounter = order.status == OrderStatus.PICKED_UP || order.status == OrderStatus.ARRIVED_AT_DROP
@@ -1096,11 +1170,12 @@ class RiderViewModel(
                 bagVerified = ctx.bagVerified || prev.bagVerified,
                 enteredPin = prev.enteredPin,
                 pinVerified = prev.pinVerified,
+                pinVerifiedByBackend = prev.pinVerifiedByBackend,
                 proofPhotoUri = prev.proofPhotoUri,
                 collectedMode = prev.collectedMode ?: ctx.collectedMode,
             )
         }
-        return ctx
+        return DeliveryStateMachine.syncOrderPayment(ctx, order)
     }
 
     // ------------------------------------------------------------------ v1.1 corridor batch & counter
@@ -1132,7 +1207,7 @@ class RiderViewModel(
             return local.copy(
                 slots = local.slots.map { slot ->
                     val server = byId[slot.order.id] ?: return@map slot
-                    val merged = server.copy(
+                    val merged = server.preserveCodFrom(slot.order).copy(
                         arrivedAtKitchenAt = server.arrivedAtKitchenAt ?: slot.order.arrivedAtKitchenAt,
                         pickedUpAt = server.pickedUpAt ?: slot.order.pickedUpAt,
                     )

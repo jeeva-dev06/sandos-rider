@@ -550,6 +550,9 @@ fun ActiveDeliveryScreen(
             order = order,
             delivery = delivery,
             error = state.deliveryError,
+            serverError = state.pinSubmitError,
+            errorSeq = state.pinErrorSeq,
+            actionBusy = state.actionBusy,
             onAction = onAction,
             onDismiss = { onAction(RiderAction.DismissPinSheet) },
         )
@@ -889,10 +892,12 @@ private fun StageEnRouteToCustomer(
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.weight(1f),
             )
+            val codDue = order.effectiveCodAmount
+            val isCodDue = order.hasCodDue
             IntelligencePill(
-                text = if (order.paymentMode == PaymentMode.COD) "COD ${Format.rupees(order.codAmount)}" else tr(S.PREPAID),
-                tint = if (order.paymentMode == PaymentMode.COD) c.amber else c.emerald,
-                background = if (order.paymentMode == PaymentMode.COD) c.amberSoft else c.emeraldSoft,
+                text = if (isCodDue) "COD ${Format.rupees(codDue)}" else tr(S.PREPAID),
+                tint = if (isCodDue) c.amber else c.emerald,
+                background = if (isCodDue) c.amberSoft else c.emeraldSoft,
             )
         }
         val d = order.drop
@@ -943,7 +948,8 @@ private fun StageAtDoorstep(
     val c = SandosTheme.colors
     Text(tr(S.ACTIVE_AT_DOOR), style = MaterialTheme.typography.titleMedium, color = c.textSecondary)
 
-    if (order.paymentMode == PaymentMode.COD) {
+    val codDue = order.effectiveCodAmount
+    if (order.hasCodDue) {
         SandosSurfaceCard(
             color = c.amberSoft,
             borderColor = c.amber.copy(alpha = 0.6f),
@@ -955,7 +961,7 @@ private fun StageAtDoorstep(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(tr(S.ACTIVE_COLLECT_CASH, Format.rupees(order.codAmount)), style = SandosTheme.numeric.large, color = c.amber)
+                    Text(tr(S.ACTIVE_COLLECT_CASH, Format.rupees(codDue)), style = SandosTheme.numeric.large, color = c.amber)
                     Text(order.customer.name, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
                 }
                 Surface(
@@ -982,17 +988,17 @@ private fun StageAtDoorstep(
                 ) {
                     val vpa = order.branch.upiVpa.ifBlank { BuildConfig.SANDOS_UPI_VPA }
                     QrCodeImage(
-                        content = UpiPayment.buildUri(vpa, BuildConfig.SANDOS_UPI_NAME, order.codAmount, order.orderNumber),
+                        content = UpiPayment.buildUri(vpa, BuildConfig.SANDOS_UPI_NAME, codDue, order.orderNumber),
                         size = 180.dp,
                     )
                     Text(
-                        tr(S.PAY_SCAN_TO_PAY, Format.rupees(order.codAmount)),
+                        tr(S.PAY_SCAN_TO_PAY, Format.rupees(codDue)),
                         style = MaterialTheme.typography.labelMedium,
                         color = c.textPrimary,
                     )
                 }
             }
-            ChangeHelperBar(orderAmount = order.codAmount)
+            ChangeHelperBar(orderAmount = codDue)
         }
     } else {
         SandosSurfaceCard(

@@ -78,6 +78,10 @@ data class RiderUiState(
     /** Delivery state-machine context for [activeOrder]. */
     val delivery: DeliveryContext? = null,
     val deliveryError: DeliveryError? = null,
+    /** Exact server error shown inline on the doorstep PIN sheet when completion fails. */
+    val pinSubmitError: String? = null,
+    /** Increments on each PIN rejection so shake and haptic feedback re-fire every attempt. */
+    val pinErrorSeq: Int = 0,
     val showPinSheet: Boolean = false,
     val actionBusy: Boolean = false,
     /** Set briefly after a delivery completes (payout earned) for the success moment. */
@@ -161,6 +165,7 @@ sealed interface RiderAction {
     data object DismissPinSheet : RiderAction
     /** Full 4-digit PIN once all boxes are filled. */
     data class EnterPin(val pin: String) : RiderAction
+    data object ClearPin : RiderAction
     data class AttachProofPhoto(val uri: String) : RiderAction
     data class SelectPayment(val mode: PaymentCollectedMode) : RiderAction
     data object CompleteDelivery : RiderAction

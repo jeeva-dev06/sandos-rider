@@ -27,12 +27,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -110,6 +115,7 @@ fun IncomingOrderOfferSheet(
         onDismissRequest = {},
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = false,
             dismissOnClickOutside = false,
         ),
@@ -193,13 +199,17 @@ internal fun IncomingOrderOfferContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.canvas)
-            .systemBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+            .background(c.canvas),
     ) {
-        // 1. Top Strip: Draining bar + tabular timer pill + Decline button
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 1. Pinned Top Strip: Draining bar + tabular timer pill + Decline button
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -254,170 +264,201 @@ internal fun IncomingOrderOfferContent(
             }
         }
 
-        // Optional inline decline reason selector (no scroll needed)
-        AnimatedVisibility(visible = declining, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-            SandosSurfaceCard(color = c.cardElevated, padding = 12.dp) {
-                Text(tr(S.OFFER_DECLINE), style = MaterialTheme.typography.labelLarge, color = c.textSecondary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        RejectReason.TOO_FAR to S.REJECT_TOO_FAR,
-                        RejectReason.VEHICLE_ISSUE to S.REJECT_VEHICLE,
-                        RejectReason.ON_BREAK to S.REJECT_BREAK,
-                        RejectReason.LOW_PAYOUT to S.REJECT_LOW_PAY,
-                        RejectReason.OTHER to S.REJECT_OTHER,
-                    ).forEach { (reason, key) ->
-                        Surface(
-                            onClick = { onDecline(reason) },
-                            shape = RiderPillShape,
-                            color = c.card,
-                            border = BorderStroke(1.dp, c.hairline),
-                        ) {
-                            Text(
-                                tr(key),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = c.textPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
+        // Scrollable middle region ensures the bottom Slide-to-Accept CTA is never pushed off-screen
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Optional inline decline reason selector
+            AnimatedVisibility(visible = declining, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                SandosSurfaceCard(color = c.cardElevated, padding = 10.dp) {
+                    Text(tr(S.OFFER_DECLINE), style = MaterialTheme.typography.labelLarge, color = c.textSecondary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            RejectReason.TOO_FAR to S.REJECT_TOO_FAR,
+                            RejectReason.VEHICLE_ISSUE to S.REJECT_VEHICLE,
+                            RejectReason.ON_BREAK to S.REJECT_BREAK,
+                            RejectReason.LOW_PAYOUT to S.REJECT_LOW_PAY,
+                            RejectReason.OTHER to S.REJECT_OTHER,
+                        ).forEach { (reason, key) ->
+                            Surface(
+                                onClick = { onDecline(reason) },
+                                shape = RiderPillShape,
+                                color = c.card,
+                                border = BorderStroke(1.dp, c.hairline),
+                            ) {
+                                Text(
+                                    tr(key),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = c.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // 2. Hero Payout + True Profit Intelligence Chips
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        text = Format.rupees(metrics.guaranteedPayout),
-                        style = SandosTheme.numeric.hero.copy(fontSize = 46.spLabelFix(), lineHeight = 50.spLabelFix()),
-                        color = c.emerald,
-                    )
-                    Text(
-                        text = tr(S.OFFER_NET_EST, Format.rupees(metrics.netAfterFuel)),
-                        style = SandosTheme.numeric.small,
-                        color = c.textSecondary,
-                    )
+            // 2. Hero Payout + True Profit Intelligence Chips
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = Format.rupees(metrics.guaranteedPayout),
+                            style = SandosTheme.numeric.hero.copy(fontSize = 40.spLabelFix(), lineHeight = 44.spLabelFix()),
+                            color = c.emerald,
+                        )
+                        Text(
+                            text = tr(S.OFFER_NET_EST, Format.rupees(metrics.netAfterFuel)),
+                            style = SandosTheme.numeric.small,
+                            color = c.textSecondary,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IntelligencePill(
+                            text = tr(S.OFFER_PER_KM, Format.rupees(metrics.payoutPerKm)),
+                            tint = c.emerald,
+                            background = c.emeraldSoft,
+                            icon = Icons.Rounded.LocalGasStation,
+                        )
+                        IntelligencePill(
+                            text = tr(S.OFFER_ITEMS, metrics.totalItems),
+                            tint = c.textPrimary,
+                            background = c.cardElevated,
+                            borderColor = c.hairline,
+                        )
+                    }
                 }
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     IntelligencePill(
-                        text = tr(S.OFFER_PER_KM, Format.rupees(metrics.payoutPerKm)),
-                        tint = c.emerald,
-                        background = c.emeraldSoft,
-                        icon = Icons.Rounded.LocalGasStation,
-                    )
-                    IntelligencePill(
-                        text = tr(S.OFFER_ITEMS, metrics.totalItems),
+                        text = Format.distance(metrics.totalDistanceKm),
                         tint = c.textPrimary,
                         background = c.cardElevated,
+                        icon = Icons.Rounded.Route,
                         borderColor = c.hairline,
                     )
+                    if (metrics.totalCodAmount > 0) {
+                        IntelligencePill(
+                            text = "COD ${Format.rupees(metrics.totalCodAmount)}",
+                            tint = c.amber,
+                            background = c.amberSoft,
+                            icon = Icons.Rounded.Payments,
+                            borderColor = c.amber.copy(alpha = 0.45f),
+                        )
+                    }
+                    if (metrics.hasFreeOffer) {
+                        IntelligencePill(
+                            text = tr(S.FREE_OFFER),
+                            tint = c.emerald,
+                            background = c.emeraldSoft,
+                            icon = Icons.Rounded.CardGiftcard,
+                            numeric = false,
+                        )
+                    }
+                    if (metrics.isBatch) {
+                        IntelligencePill(
+                            text = tr(S.OFFER_CORRIDOR_TAG),
+                            tint = c.ember,
+                            background = c.emberSoft,
+                            icon = Icons.Rounded.Layers,
+                            numeric = false,
+                        )
+                    }
                 }
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                IntelligencePill(
-                    text = Format.distance(metrics.totalDistanceKm),
-                    tint = c.textPrimary,
-                    background = c.cardElevated,
-                    icon = Icons.Rounded.Route,
-                    borderColor = c.hairline,
-                )
-                if (metrics.totalCodAmount > 0) {
-                    IntelligencePill(
-                        text = "COD ${Format.rupees(metrics.totalCodAmount)}",
-                        tint = c.amber,
-                        background = c.amberSoft,
-                        icon = Icons.Rounded.Payments,
-                        borderColor = c.amber.copy(alpha = 0.45f),
+            // 3. Compact Inline Corridor Map + Unified Single Timeline (NO duplicated branch header)
+            SandosSurfaceCard(color = c.card, padding = 10.dp, elevation = 3.dp) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(88.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, c.hairline, RoundedCornerShape(14.dp)),
+                ) {
+                    TacticalOmrMapCanvas(
+                        modifier = Modifier.fillMaxSize(),
+                        kitchenLat = offer.order.branch.lat,
+                        kitchenLng = offer.order.branch.lng,
+                        stops = stops,
+                        compactCorridor = true,
+                        showGatePins = false,
+                    )
+                    Text(
+                        text = tr(S.OFFER_PICKUP_AWAY, Format.distance(offer.pickupDistanceKm)),
+                        style = SandosTheme.numeric.micro,
+                        color = c.textPrimary,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RiderPillShape)
+                            .background(c.card.copy(alpha = 0.92f))
+                            .border(1.dp, c.hairline, RiderPillShape)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                     )
                 }
-                if (metrics.hasFreeOffer) {
-                    IntelligencePill(
-                        text = tr(S.FREE_OFFER),
-                        tint = c.emerald,
-                        background = c.emeraldSoft,
-                        icon = Icons.Rounded.CardGiftcard,
-                        numeric = false,
-                    )
-                }
-                if (metrics.isBatch) {
-                    IntelligencePill(
-                        text = tr(S.OFFER_CORRIDOR_TAG),
-                        tint = c.ember,
-                        background = c.emberSoft,
-                        icon = Icons.Rounded.Layers,
-                        numeric = false,
-                    )
-                }
+
+                // Unified single timeline: Kitchen -> Drop 1 -> Drop 2
+                UnifiedOfferTimeline(offer = offer)
             }
+
+            // 4. Collapsible 1-Line Payout Breakdown Pill
+            val payout = offer.payoutBreakdown
+            if (payout != null) {
+                CollapsiblePayoutPill(
+                    payout = payout,
+                    expanded = breakdownExpanded,
+                    onToggle = { breakdownExpanded = !breakdownExpanded },
+                )
+            }
+            Spacer(Modifier.height(4.dp))
         }
 
-        // 3. Compact Inline Corridor Map + Unified Single Timeline (NO duplicated branch header)
-        SandosSurfaceCard(color = c.card, padding = 12.dp, elevation = 3.dp) {
-            Box(
+        // 5. Pinned Bottom Action Bar: Always visible above nav bar / gesture pill
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = c.canvas,
+            tonalElevation = 2.dp,
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(104.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, c.hairline, RoundedCornerShape(14.dp)),
+                    .navigationBarsPadding()
+                    .imePadding(),
             ) {
-                TacticalOmrMapCanvas(
-                    modifier = Modifier.fillMaxSize(),
-                    kitchenLat = offer.order.branch.lat,
-                    kitchenLng = offer.order.branch.lng,
-                    stops = stops,
-                    compactCorridor = true,
-                    showGatePins = false,
-                )
-                Text(
-                    text = tr(S.OFFER_PICKUP_AWAY, Format.distance(offer.pickupDistanceKm)),
-                    style = SandosTheme.numeric.micro,
-                    color = c.textPrimary,
+                HorizontalDivider(color = c.hairline, thickness = 1.dp)
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(RiderPillShape)
-                        .background(c.card.copy(alpha = 0.92f))
-                        .border(1.dp, c.hairline, RiderPillShape)
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                )
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    if (rainGloveMode) {
+                        HoldToAcceptButton(
+                            label = tr(S.OFFER_HOLD_ACCEPT, Format.rupees(metrics.guaranteedPayout)),
+                            onConfirmed = onAccept,
+                        )
+                    } else {
+                        SlideToConfirmBar(
+                            label = "${tr(S.OFFER_SWIPE_ACCEPT)} · ${Format.rupees(metrics.guaranteedPayout)}",
+                            onConfirmed = onAccept,
+                            accent = c.ember,
+                            resetKey = offer.offerId,
+                        )
+                    }
+                }
             }
-
-            // Unified single timeline: Kitchen -> Drop 1 -> Drop 2
-            UnifiedOfferTimeline(offer = offer)
-        }
-
-        // 4. Collapsible 1-Line Payout Breakdown Pill
-        val payout = offer.payoutBreakdown
-        if (payout != null) {
-            CollapsiblePayoutPill(
-                payout = payout,
-                expanded = breakdownExpanded,
-                onToggle = { breakdownExpanded = !breakdownExpanded },
-            )
-        }
-
-        // 5. ONE Single Primary Action (Slide-to-Accept, or Press-and-Hold in Rain/Glove Mode)
-        if (rainGloveMode) {
-            HoldToAcceptButton(
-                label = tr(S.OFFER_HOLD_ACCEPT, Format.rupees(metrics.guaranteedPayout)),
-                onConfirmed = onAccept,
-            )
-        } else {
-            SlideToConfirmBar(
-                label = "${tr(S.OFFER_SWIPE_ACCEPT)} · ${Format.rupees(metrics.guaranteedPayout)}",
-                onConfirmed = onAccept,
-                accent = c.ember,
-                resetKey = offer.offerId,
-            )
         }
     }
 }

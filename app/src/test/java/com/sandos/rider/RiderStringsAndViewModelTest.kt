@@ -34,6 +34,8 @@ import com.sandos.rider.data.auth.InMemoryTokenStore
 import com.sandos.rider.data.offline.OfflineActionQueue
 import com.sandos.rider.data.prefs.InMemorySettingsRepository
 import com.sandos.rider.domain.DeliveryPinHash
+import com.sandos.rider.domain.DeliveryStateMachine
+import com.sandos.rider.domain.UpiPayment
 import com.sandos.rider.i18n.Lang
 import com.sandos.rider.i18n.QuickChat
 import com.sandos.rider.i18n.RiderStrings
@@ -55,6 +57,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -286,6 +289,97 @@ class RiderViewModelTest {
         assertEquals(TrackingMode.IDLE_ONLINE, tracking.last().first)
     }
 
+    @Test
+    fun serverPinRejectionShowsExactErrorUnlocksKeypadAndAllowsRetry() = runTest(testDispatcher) {
+        val order = sampleOrder().copy(codAmount = 351, orderTotal = 351, deliveryPinSha256 = null)
+        fake.offers += DispatchOffer("offer-1", order)
+        val vm = newViewModel()
+        runCurrent()
+        goOnlineAndAccept(vm)
+
+        vm.dispatch(RiderAction.ReachedKitchen)
+        order.items.forEach { vm.dispatch(RiderAction.ToggleBagItem(it.id)) }
+        vm.dispatch(RiderAction.ConfirmBag)
+        vm.dispatch(RiderAction.ConfirmPickup)
+        vm.dispatch(RiderAction.ConfirmArrived)
+        runCurrent()
+
+        vm.dispatch(RiderAction.OpenPinSheet)
+        vm.dispatch(RiderAction.SelectPayment(PaymentCollectedMode.COD_UPI))
+        vm.dispatch(RiderAction.EnterPin("9999"))
+        assertFalse(vm.state.value.delivery!!.pinVerifiedByBackend)
+
+        vm.dispatch(RiderAction.ClearPin)
+        assertNull(vm.state.value.delivery!!.enteredPin)
+        assertFalse(vm.state.value.delivery!!.pinVerified)
+
+        vm.dispatch(RiderAction.EnterPin("1111"))
+        fake.failDeliver = RiderError.Http(400, "Incorrect delivery PIN")
+        vm.dispatch(RiderAction.CompleteDelivery)
+        runCurrent()
+
+        val rejectedState = vm.state.value
+        assertTrue(rejectedState.showPinSheet)
+        assertEquals("Incorrect delivery PIN", rejectedState.pinSubmitError)
+        assertEquals(1, rejectedState.pinErrorSeq)
+        assertNull(rejectedState.delivery!!.enteredPin)
+        assertFalse(rejectedState.delivery!!.pinVerified)
+        assertFalse(rejectedState.delivery!!.pinVerifiedByBackend)
+
+        fake.failDeliver = null
+        vm.dispatch(RiderAction.EnterPin("4829"))
+        assertNull(vm.state.value.pinSubmitError)
+        vm.dispatch(RiderAction.CompleteDelivery)
+        runCurrent()
+
+        assertTrue(order.id in fake.delivered)
+        assertEquals(351, fake.lastDeliverRequest?.collectedAmount)
+        assertFalse(vm.state.value.showPinSheet)
+        assertEquals(351, vm.state.value.cashShift?.upiCollected)
+    }
+
+    @Test
+    fun codAmountSyncsFromOfferToCompletionAndPrepaidSwitchHidesCod() = runTest(testDispatcher) {
+        val order = sampleOrder().copy(codAmount = 351, orderTotal = 351, deliveryPinSha256 = null)
+        fake.offers += DispatchOffer("offer-1", order)
+        fake.omitCodOnArrived = true
+        val vm = newViewModel()
+        runCurrent()
+        goOnlineAndAccept(vm)
+
+        vm.dispatch(RiderAction.ReachedKitchen)
+        order.items.forEach { vm.dispatch(RiderAction.ToggleBagItem(it.id)) }
+        vm.dispatch(RiderAction.ConfirmBag)
+        vm.dispatch(RiderAction.ConfirmPickup)
+        vm.dispatch(RiderAction.ConfirmArrived)
+        runCurrent()
+
+        val dueAfterArrived = DeliveryStateMachine.resolvedCodDue(vm.state.value.activeOrder!!, vm.state.value.delivery)
+        assertEquals(351, dueAfterArrived)
+        val qrUri = UpiPayment.buildUri("sandos.thoraipakkam@okicici", "Sandos Thoraipakkam", dueAfterArrived, order.orderNumber)
+        assertTrue(qrUri.contains("am=351.00"))
+
+        val paidServerCopy = vm.state.value.activeOrder!!.copy(
+            paymentMode = PaymentMode.PREPAID,
+            codAmount = 0,
+            amountDue = 0,
+        )
+        fake.eventFlow.emit(RiderEvent.OrderUpdated(paidServerCopy))
+        runCurrent()
+
+        assertFalse(vm.state.value.activeOrder!!.hasCodDue)
+        assertEquals(PaymentMode.PREPAID, vm.state.value.delivery!!.paymentMode)
+        assertEquals(0, DeliveryStateMachine.resolvedCodDue(vm.state.value.activeOrder!!, vm.state.value.delivery))
+
+        vm.dispatch(RiderAction.OpenPinSheet)
+        vm.dispatch(RiderAction.EnterPin("4829"))
+        vm.dispatch(RiderAction.CompleteDelivery)
+        runCurrent()
+
+        assertEquals(PaymentCollectedMode.PREPAID, fake.lastDeliverRequest?.paymentCollectedMode)
+        assertEquals(0, fake.lastDeliverRequest?.collectedAmount)
+    }
+
     private fun goOnlineAndAccept(vm: RiderViewModel) {
         vm.dispatch(RiderAction.ToggleDuty)
         vm.dispatch(RiderAction.Refresh)
@@ -320,7 +414,8 @@ private class FakeRiderRepository(
     private val rider: RiderProfile,
 ) : RiderRepository {
     override val isDemo = false
-    override val events: Flow<RiderEvent> = MutableSharedFlow()
+    val eventFlow = MutableSharedFlow<RiderEvent>()
+    override val events: Flow<RiderEvent> = eventFlow
 
     val offers = mutableListOf<DispatchOffer>()
     val dutyCalls = mutableListOf<Pair<Boolean, String>>()
@@ -328,6 +423,8 @@ private class FakeRiderRepository(
     var devOtp: String? = null
     var failDuty: RiderError? = null
     var failDeliver: RiderError? = null
+    var omitCodOnArrived: Boolean = false
+    var lastDeliverRequest: DeliverRequest? = null
     private val orders = mutableMapOf<String, RiderOrder>()
 
     private fun <T> ok(value: T): RiderResult<T> = RiderResult.Success(value)
@@ -362,9 +459,16 @@ private class FakeRiderRepository(
     }
 
     override suspend fun pickup(orderId: String, request: PickupRequest) = advance(orderId, OrderStatus.PICKED_UP)
-    override suspend fun arrived(orderId: String, request: ArrivedRequest) = advance(orderId, OrderStatus.ARRIVED_AT_DROP)
+    override suspend fun arrived(orderId: String, request: ArrivedRequest): RiderResult<RiderOrder> {
+        val res = advance(orderId, OrderStatus.ARRIVED_AT_DROP)
+        if (!omitCodOnArrived) return res
+        val o = (res as RiderResult.Success).data.copy(codAmount = 0, orderTotal = 0)
+        orders[orderId] = o
+        return ok(o)
+    }
 
     override suspend fun deliver(orderId: String, request: DeliverRequest): RiderResult<RiderOrder> {
+        lastDeliverRequest = request
         failDeliver?.let { return RiderResult.Failure(it) }
         delivered += orderId
         return advance(orderId, OrderStatus.DELIVERED)

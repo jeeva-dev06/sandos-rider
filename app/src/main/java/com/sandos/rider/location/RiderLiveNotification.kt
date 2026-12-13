@@ -45,8 +45,8 @@ object RiderLiveNotification {
         val bagTag = (bagColor ?: order.bagColor)?.name
         val orderHeader = if (bagTag != null) "#$shortNum $bagTag" else "#$shortNum"
         val dist = Format.distance(order.distanceKm)
-        val pay = if (order.paymentMode == PaymentMode.COD) {
-            "COD ${Format.rupees(order.codAmount)}"
+        val pay = if (order.hasCodDue) {
+            "COD ${Format.rupees(order.effectiveCodAmount)}"
         } else {
             RiderStrings.get(lang, S.PREPAID)
         }

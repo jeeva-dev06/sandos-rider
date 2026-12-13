@@ -148,7 +148,7 @@ fun CashVaultScreen(
                     RiderHaptics.perform(context, RiderHapticEvent.CASH_LIMIT_WARNING)
                 }
             }
-            val activeCod = state.activeOrder?.takeIf { it.isCod }
+            val activeCod = state.activeOrder?.takeIf { it.hasCodDue }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -693,7 +693,7 @@ private fun DoorstepUpiCard(order: RiderOrder, onOpen: () -> Unit) {
                 Text(bi("Doorstep UPI QR", "வாசல்ல UPI QR"), style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
                 Text("#${order.orderNumber} · ${order.customer.name}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary, maxLines = 1)
             }
-            Text(Format.rupees(order.codAmount), style = SandosTheme.numeric.medium, color = c.amber)
+            Text(Format.rupees(order.effectiveCodAmount), style = SandosTheme.numeric.medium, color = c.amber)
         }
         EmberGradientButton(
             text = bi("Show UPI QR", "UPI QR காட்டு"),
@@ -714,8 +714,9 @@ private fun DoorstepUpiSheet(
     val c = SandosTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val vpa = order.branch.upiVpa.ifBlank { BuildConfig.SANDOS_UPI_VPA }
-    val uri = remember(vpa, order.codAmount, order.orderNumber) {
-        UpiPayment.buildUri(vpa, BuildConfig.SANDOS_UPI_NAME, order.codAmount, order.orderNumber)
+    val due = order.effectiveCodAmount
+    val uri = remember(vpa, due, order.orderNumber) {
+        UpiPayment.buildUri(vpa, BuildConfig.SANDOS_UPI_NAME, due, order.orderNumber)
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -730,7 +731,7 @@ private fun DoorstepUpiSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(tr(S.PAY_SCAN_TO_PAY, Format.rupees(order.codAmount)), style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+            Text(tr(S.PAY_SCAN_TO_PAY, Format.rupees(due)), style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
             QrCodeImage(content = uri, size = 220.dp)
             if (onConfirmReceived != null) {
                 EmberGradientButton(

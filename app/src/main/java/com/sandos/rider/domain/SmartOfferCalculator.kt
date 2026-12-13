@@ -41,7 +41,7 @@ object SmartOfferCalculator {
         )
         val items = orders.sumOf { o -> o.items.sumOf { it.qty } }
         val hasFree = orders.any { o -> o.items.any { ItemFlag.FREE_OFFER in it.flags } }
-        val cod = orders.sumOf { o -> if (o.paymentMode == PaymentMode.COD) o.codAmount else 0 }
+        val cod = orders.sumOf { it.effectiveCodAmount }
 
         return SmartOfferMetrics(
             guaranteedPayout = guaranteed,

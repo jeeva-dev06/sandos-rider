@@ -109,11 +109,14 @@ object BatchOrderCoordinator {
      */
     fun fromOffer(offer: DispatchOffer, accepted: List<RiderOrder>): BatchState {
         if (offer.batch.isEmpty()) {
-            val order = accepted.firstOrNull { it.id == offer.order.id } ?: accepted.firstOrNull() ?: offer.order
+            val order = (accepted.firstOrNull { it.id == offer.order.id } ?: accepted.firstOrNull() ?: offer.order)
+                .preserveCodFrom(offer.order)
             return single(order)
         }
         val byId = accepted.associateBy { it.id }
-        val merged = offer.batch.map { slot -> byId[slot.order.id]?.let { slot.copy(order = it) } ?: slot }
+        val merged = offer.batch.map { slot ->
+            byId[slot.order.id]?.let { server -> slot.copy(order = server.preserveCodFrom(slot.order)) } ?: slot
+        }
         val batchId = merged.firstNotNullOfOrNull { it.order.batchId } ?: offer.offerId
         return start(batchId, merged)
     }
@@ -177,10 +180,18 @@ object BatchOrderCoordinator {
         return BatchResult.Ok(state.copy(slots = resequenced, focusedOrderId = focus))
     }
 
-    /** Replaces a slot's order (kitchen status, ETA, address fix...) keeping its delivery progress. */
+    /** Replaces a slot's order (kitchen status, ETA, address fix...) keeping its delivery progress and syncing payment state. */
     fun updateOrder(state: BatchState, order: RiderOrder): BatchState {
         val slot = state.slot(order.id) ?: return state
-        return state.replace(slot.copy(slot = slot.slot.copy(order = order)))
+        val resolvedOrder = order.preserveCodFrom(slot.order)
+        val syncedDelivery = DeliveryStateMachine.syncOrderPayment(slot.delivery, resolvedOrder)
+        return state.replace(slot.copy(slot = slot.slot.copy(order = resolvedOrder), delivery = syncedDelivery))
+    }
+
+    /** Updates the delivery state-machine context for [orderId] without altering other batch slots. */
+    fun updateDelivery(state: BatchState, orderId: String, delivery: DeliveryContext): BatchState {
+        val slot = state.slot(orderId) ?: return state
+        return state.replace(slot.copy(delivery = delivery))
     }
 
     /** Drops orders (cancelled / handed to a relay rider). Null when nothing is left. */
@@ -206,6 +217,7 @@ object BatchOrderCoordinator {
                 else -> null
             }
             is DeliveryCommand.EnterPin,
+            DeliveryCommand.ClearPin,
             is DeliveryCommand.AttachPhoto,
             is DeliveryCommand.CollectPayment,
             DeliveryCommand.Complete ->

@@ -36,6 +36,8 @@ data class DeliveryContext(
     val bagVerified: Boolean = false,
     val enteredPin: String? = null,
     val pinVerified: Boolean = false,
+    /** True only after the backend confirms the delivery PIN on `/deliver`. */
+    val pinVerifiedByBackend: Boolean = false,
     val proofPhotoUri: String? = null,
     val collectedMode: PaymentCollectedMode? = null,
 ) {
@@ -51,6 +53,7 @@ sealed interface DeliveryCommand {
     data object PickUp : DeliveryCommand
     data object Arrive : DeliveryCommand
     data class EnterPin(val pin: String) : DeliveryCommand
+    data object ClearPin : DeliveryCommand
     data class AttachPhoto(val uri: String) : DeliveryCommand
     data class CollectPayment(val mode: PaymentCollectedMode) : DeliveryCommand
     data object Complete : DeliveryCommand
@@ -92,17 +95,42 @@ object DeliveryStateMachine {
         val pastPickup = order.status == OrderStatus.PICKED_UP ||
             order.status == OrderStatus.ARRIVED_AT_DROP ||
             order.status == OrderStatus.DELIVERED
+        val due = order.effectiveCodAmount
+        val mode = if (order.paymentMode == PaymentMode.COD && due > 0) PaymentMode.COD else PaymentMode.PREPAID
         return DeliveryContext(
             orderId = order.id,
             status = order.status,
-            paymentMode = order.paymentMode,
-            codAmount = order.codAmount,
+            paymentMode = mode,
+            codAmount = due,
             contactlessAllowed = order.contactlessAllowed,
             pinSha256 = order.deliveryPinSha256,
             itemIds = itemIds,
             checkedItemIds = if (pastPickup) itemIds.toSet() else emptySet(),
             bagVerified = pastPickup,
-            collectedMode = if (order.paymentMode == PaymentMode.PREPAID) PaymentCollectedMode.PREPAID else null,
+            collectedMode = if (mode == PaymentMode.PREPAID) PaymentCollectedMode.PREPAID else null,
+        )
+    }
+
+    /** Resolves doorstep COD due from [order] and any previously held [ctx] for the same order. */
+    fun resolvedCodDue(order: RiderOrder, ctx: DeliveryContext? = null): Int {
+        if (order.paymentMode == PaymentMode.PREPAID) return 0
+        val fromOrder = order.effectiveCodAmount
+        if (fromOrder > 0) return fromOrder
+        return ctx?.takeIf { it.orderId == order.id && it.paymentMode == PaymentMode.COD }?.codAmount?.coerceAtLeast(0) ?: 0
+    }
+
+    /** Synchronizes payment mode, COD amount, and collected mode on [ctx] from [order]. */
+    fun syncOrderPayment(ctx: DeliveryContext, order: RiderOrder): DeliveryContext {
+        val due = resolvedCodDue(order, ctx)
+        val effectiveMode = if (order.paymentMode == PaymentMode.COD && due > 0) PaymentMode.COD else PaymentMode.PREPAID
+        val syncedCollected = when (effectiveMode) {
+            PaymentMode.PREPAID -> PaymentCollectedMode.PREPAID
+            PaymentMode.COD -> ctx.collectedMode?.takeIf { it in codModes }
+        }
+        return ctx.copy(
+            paymentMode = effectiveMode,
+            codAmount = due,
+            collectedMode = syncedCollected,
         )
     }
 
@@ -151,6 +179,10 @@ object DeliveryStateMachine {
             DeliveryCommand.Arrive -> advance(ctx, OrderStatus.PICKED_UP, OrderStatus.ARRIVED_AT_DROP)
 
             is DeliveryCommand.EnterPin -> enterPin(ctx, cmd.pin)
+
+            DeliveryCommand.ClearPin -> Transition.Ok(
+                ctx.copy(enteredPin = null, pinVerified = false, pinVerifiedByBackend = false),
+            )
 
             is DeliveryCommand.AttachPhoto -> when {
                 ctx.status != OrderStatus.ARRIVED_AT_DROP -> reject(DeliveryError.ILLEGAL_TRANSITION, ctx)
@@ -205,9 +237,9 @@ object DeliveryStateMachine {
         if (!DeliveryPinHash.isWellFormed(pin)) return reject(DeliveryError.PIN_FORMAT, ctx)
         val expected = ctx.pinSha256
         if (expected != null && !DeliveryPinHash.hash(ctx.orderId, pin).equals(expected, ignoreCase = true)) {
-            return reject(DeliveryError.PIN_MISMATCH, ctx.copy(enteredPin = null, pinVerified = false))
+            return reject(DeliveryError.PIN_MISMATCH, ctx.copy(enteredPin = null, pinVerified = false, pinVerifiedByBackend = false))
         }
-        return Transition.Ok(ctx.copy(enteredPin = pin, pinVerified = true))
+        return Transition.Ok(ctx.copy(enteredPin = pin, pinVerified = true, pinVerifiedByBackend = false))
     }
 
     private fun reject(error: DeliveryError, ctx: DeliveryContext): Transition = Transition.Rejected(error, ctx)

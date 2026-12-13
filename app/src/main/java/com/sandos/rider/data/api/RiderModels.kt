@@ -149,6 +149,12 @@ data class RiderOrder(
     @SerialName("payment_mode") val paymentMode: PaymentMode,
     /** Cash to collect at door. 0 for PREPAID. */
     @SerialName("cod_amount") val codAmount: Int = 0,
+    @SerialName("amount_due") val amountDue: Int? = null,
+    @SerialName("amount_payable") val amountPayable: Int? = null,
+    @SerialName("amount_to_collect") val amountToCollect: Int? = null,
+    @SerialName("amountToCollect") val amountToCollectCamel: Int? = null,
+    @SerialName("wallet_amount_used") val walletAmountUsed: Int? = null,
+    @SerialName("walletAmountUsed") val walletAmountUsedCamel: Int? = null,
     @SerialName("order_total") val orderTotal: Int,
     @SerialName("distance_km") val distanceKm: Double,
     /** Rider payout for this trip. */
@@ -173,6 +179,39 @@ data class RiderOrder(
 ) {
     val itemCount: Int get() = items.sumOf { it.qty }
     val isCod: Boolean get() = paymentMode == PaymentMode.COD
+
+    /**
+     * Authoritative rupees due at doorstep. Handles alternate backend keys (`amount_due`,
+     * `amount_payable`, `amount_to_collect` / `amountToCollect`) and net `(orderTotal - wallet)`
+     * fallback when `cod_amount` was omitted on a `COD` payload; returns `0` for `PREPAID`.
+     */
+    val effectiveCodAmount: Int
+        get() {
+            if (paymentMode == PaymentMode.PREPAID) return 0
+            codAmount.takeIf { it > 0 }?.let { return it }
+            amountDue?.let { return it.coerceAtLeast(0) }
+            amountPayable?.let { return it.coerceAtLeast(0) }
+            amountToCollect?.let { return it.coerceAtLeast(0) }
+            amountToCollectCamel?.let { return it.coerceAtLeast(0) }
+            return (orderTotal - (walletAmountUsed ?: walletAmountUsedCamel ?: 0)).coerceAtLeast(0)
+        }
+
+    /** True when the order genuinely requires collecting cash or UPI at the doorstep. */
+    val hasCodDue: Boolean
+        get() = paymentMode == PaymentMode.COD && effectiveCodAmount > 0
+
+    /** Keeps prior COD amount if an intermediate server response omitted it while still `COD`. */
+    fun preserveCodFrom(previous: RiderOrder?): RiderOrder {
+        if (paymentMode == PaymentMode.PREPAID) return this
+        val explicitlyZero = amountDue == 0 || amountPayable == 0 || amountToCollect == 0 || amountToCollectCamel == 0
+        val current = effectiveCodAmount
+        val resolved = when {
+            current > 0 -> current
+            explicitlyZero -> 0
+            else -> previous?.takeIf { it.id == id && it.paymentMode == PaymentMode.COD }?.effectiveCodAmount ?: 0
+        }
+        return if (resolved != codAmount) copy(codAmount = resolved) else this
+    }
 }
 
 @Serializable

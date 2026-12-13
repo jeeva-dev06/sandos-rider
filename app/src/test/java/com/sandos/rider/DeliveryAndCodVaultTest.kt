@@ -567,4 +567,52 @@ class DeliveryAndCodVaultTest {
             payload,
         )
     }
+
+    @Test
+    fun clearPinResetsEnteredPinAndServerVerifyRemainsFalseBeforeDelivery() {
+        val noHashOrder = order(paymentMode = PaymentMode.PREPAID).copy(deliveryPinSha256 = null)
+        val atDoor = atDrop(noHashOrder)
+        val withPin = (DeliveryStateMachine.reduce(atDoor, DeliveryCommand.EnterPin("1234")) as Transition.Ok).context
+        assertEquals("1234", withPin.enteredPin)
+        assertTrue(withPin.pinVerified)
+        assertFalse(withPin.pinVerifiedByBackend)
+        assertTrue(DeliveryStateMachine.canComplete(withPin))
+
+        val cleared = (DeliveryStateMachine.reduce(withPin, DeliveryCommand.ClearPin) as Transition.Ok).context
+        assertNull(cleared.enteredPin)
+        assertFalse(cleared.pinVerified)
+        assertFalse(cleared.pinVerifiedByBackend)
+        assertFalse(DeliveryStateMachine.canComplete(cleared))
+    }
+
+    @Test
+    fun codAmountResolvesFromPrimaryAlternateWalletAndHidesWhenPrepaid() {
+        val primary = order(paymentMode = PaymentMode.COD, codAmount = 351)
+        assertEquals(351, primary.effectiveCodAmount)
+        assertTrue(primary.hasCodDue)
+
+        val altDue = primary.copy(codAmount = 0, amountDue = 351, orderTotal = 500)
+        assertEquals(351, altDue.effectiveCodAmount)
+        assertTrue(altDue.hasCodDue)
+
+        val walletFallback = primary.copy(codAmount = 0, orderTotal = 451, walletAmountUsed = 100)
+        assertEquals(351, walletFallback.effectiveCodAmount)
+        assertTrue(walletFallback.hasCodDue)
+
+        val prepaid = primary.copy(paymentMode = PaymentMode.PREPAID, codAmount = 351)
+        assertEquals(0, prepaid.effectiveCodAmount)
+        assertFalse(prepaid.hasCodDue)
+
+        val explicitlyZero = primary.copy(codAmount = 0, amountDue = 0, orderTotal = 351)
+        assertEquals(0, explicitlyZero.effectiveCodAmount)
+        assertFalse(explicitlyZero.hasCodDue)
+
+        val ctxPrepaid = DeliveryStateMachine.syncOrderPayment(
+            DeliveryStateMachine.start(primary),
+            prepaid,
+        )
+        assertEquals(PaymentMode.PREPAID, ctxPrepaid.paymentMode)
+        assertEquals(0, ctxPrepaid.codAmount)
+        assertEquals(PaymentCollectedMode.PREPAID, ctxPrepaid.collectedMode)
+    }
 }
