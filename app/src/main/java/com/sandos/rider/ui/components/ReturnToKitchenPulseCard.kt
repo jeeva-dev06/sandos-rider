@@ -32,6 +32,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sandos.rider.data.api.KitchenReturnPulse
 import com.sandos.rider.data.api.PickupChance
+import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.i18n.Lang
 import com.sandos.rider.i18n.LocalLang
 import com.sandos.rider.i18n.S
@@ -113,13 +114,14 @@ fun ReturnToKitchenPulseCard(pulse: KitchenReturnPulse, modifier: Modifier = Mod
 }
 
 private fun navigateToBranch(context: Context, lat: Double, lng: Double) {
-    val nav = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$lat,$lng&mode=d"))
+    val safe = MapGeoMath.sanitizePoint(lat, lng)
+    val nav = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${safe.lat},${safe.lng}&mode=d"))
         .setPackage("com.google.android.apps.maps")
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         context.startActivity(nav)
     } catch (_: ActivityNotFoundException) {
-        val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng"))
+        val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${safe.lat},${safe.lng}?q=${safe.lat},${safe.lng}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(geo)

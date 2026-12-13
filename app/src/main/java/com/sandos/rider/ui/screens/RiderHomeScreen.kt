@@ -116,7 +116,6 @@ import com.sandos.rider.ui.RiderUiState
 import com.sandos.rider.ui.components.BreathingStatusDot
 import com.sandos.rider.ui.components.EmberGradientButton
 import com.sandos.rider.ui.components.IntelligencePill
-import com.sandos.rider.ui.components.MapKitchenPulsePill
 import com.sandos.rider.ui.components.ReturnToKitchenPulseCard
 import com.sandos.rider.ui.components.RiderPillShape
 import com.sandos.rider.ui.components.SandosStreetMap
@@ -170,20 +169,20 @@ fun RiderHomeScreen(
         )
     }.orEmpty()
 
-    Box(modifier = modifier.fillMaxSize().background(c.canvas)) {
+    Column(modifier = modifier.fillMaxSize().background(c.canvas)) {
         val kitchenPoint = MapGeoMath.sanitizePoint(branch?.lat, branch?.lng)
         val liveRiderPoint = state.riderLocation ?: if (state.demoMode && online) {
             GeoPoint(12.9355, 80.2338)
         } else {
             null
         }
+        val activeOrder = state.activeOrder
 
-        // Top 56% Real Interactive Street Map Backdrop
+        // Top Map Viewport (strictly above docked bottom cockpit sheet — zero overlap)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.56f)
-                .align(Alignment.TopCenter),
+                .weight(0.92f),
         ) {
             SandosStreetMap(
                 modifier = Modifier.fillMaxSize(),
@@ -194,124 +193,128 @@ fun RiderHomeScreen(
                 riderLng = liveRiderPoint?.lng,
                 stops = activeStops,
                 pickupChance = pulse?.expectedPickupChance ?: PickupChance.HIGH,
-                showRadarOnRider = online && state.activeOrder == null,
+                showRadarOnRider = online && activeOrder == null,
                 dimWhenOffline = true,
                 interactive = true,
-                recenterAlignment = Alignment.BottomEnd,
-                recenterPadding = PaddingValues(end = 16.dp, bottom = if (online) 98.dp else 52.dp),
+                recenterAlignment = if (online && activeOrder != null) Alignment.BottomStart else Alignment.BottomEnd,
+                recenterPadding = if (online && activeOrder != null) {
+                    PaddingValues(start = 14.dp, bottom = 12.dp)
+                } else {
+                    PaddingValues(end = 14.dp, bottom = 12.dp)
+                },
                 onRecenter = { onAction(RiderAction.RefreshLocation) },
             )
 
-            // Subtle bottom fade into the floating cockpit sheet
+            // Subtle bottom transition above docked cockpit sheet
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(16.dp)
                     .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, c.canvas))),
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, c.canvas.copy(alpha = 0.65f)))),
             )
 
-            // Floating Top HUD
+            // Floating Top HUD — flexible branch pill so Power + SOS NEVER clip off right edge
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Compact branch + live status pill (never truncated as "Sandos ...")
-                Row(
-                    modifier = Modifier
-                        .softShadow(4.dp, RiderPillShape)
-                        .clip(RiderPillShape)
-                        .background(c.card.copy(alpha = 0.94f))
-                        .border(1.dp, c.hairline, RiderPillShape)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = c.ember, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = branchLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.textPrimary,
-                        maxLines = 1,
-                    )
-                    BreathingStatusDot(
-                        color = if (online) c.emerald else c.textMuted,
-                        size = 7.dp,
-                        pulse = online,
-                    )
-                    Text(
-                        text = if (online) tr(S.ONLINE) else tr(S.OFFLINE),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (online) c.emerald else c.textMuted,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .softShadow(4.dp, RiderPillShape)
+                            .clip(RiderPillShape)
+                            .background(c.card.copy(alpha = 0.94f))
+                            .border(1.dp, c.hairline, RiderPillShape)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(Icons.Rounded.Storefront, contentDescription = null, tint = c.ember, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = branchLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = c.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        BreathingStatusDot(
+                            color = if (online) c.emerald else c.textMuted,
+                            size = 7.dp,
+                            pulse = online,
+                        )
+                        Text(
+                            text = if (online) tr(S.ONLINE) else tr(S.OFFLINE),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (online) c.emerald else c.textMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (online) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .softShadow(4.dp, CircleShape)
-                                .clip(CircleShape)
-                                .background(c.card.copy(alpha = 0.94f))
-                                .border(1.dp, c.hairline, CircleShape)
-                                .clickable(enabled = !state.dutyBusy) { onAction(RiderAction.ToggleDuty) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (state.dutyBusy) {
-                                CircularProgressIndicator(color = c.ember, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                            } else {
-                                Icon(
-                                    Icons.Rounded.PowerSettingsNew,
-                                    contentDescription = tr(S.GO_OFFLINE),
-                                    tint = c.textSecondary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // Compact Safety Shield (SOS)
+                if (online) {
                     Box(
                         modifier = Modifier
                             .size(42.dp)
                             .softShadow(4.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(c.crimsonSoft)
-                            .border(1.dp, c.crimson.copy(alpha = 0.5f), CircleShape)
-                            .clickable {
-                                onAction(RiderAction.TriggerSos)
-                                val phone = state.rider?.managerPhone?.ifBlank { null } ?: "112"
-                                context.startActivity(
-                                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                            },
+                            .background(c.card.copy(alpha = 0.94f))
+                            .border(1.dp, c.hairline, CircleShape)
+                            .clickable(enabled = !state.dutyBusy) { onAction(RiderAction.ToggleDuty) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.Security,
-                            contentDescription = tr(S.SOS),
-                            tint = c.crimson,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        if (state.dutyBusy) {
+                            CircularProgressIndicator(color = c.ember, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(
+                                Icons.Rounded.PowerSettingsNew,
+                                contentDescription = tr(S.GO_OFFLINE),
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
+                }
+
+                // Compact Safety Shield (SOS)
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .softShadow(4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(c.crimsonSoft)
+                        .border(1.dp, c.crimson.copy(alpha = 0.5f), CircleShape)
+                        .clickable {
+                            onAction(RiderAction.TriggerSos)
+                            val phone = state.rider?.managerPhone?.ifBlank { null } ?: "112"
+                            context.startActivity(
+                                Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Security,
+                        contentDescription = tr(S.SOS),
+                        tint = c.crimson,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
 
-            if (online) {
-                val navTarget = state.activeOrder?.let { ord ->
-                    val preKitchen = ord.status == OrderStatus.ASSIGNED || ord.status == OrderStatus.AT_KITCHEN
-                    if (preKitchen) kitchenPoint else MapGeoMath.sanitizePoint(ord.drop.lat, ord.drop.lng, kitchenPoint)
-                } ?: kitchenPoint
-                val navLabel = state.activeOrder?.customer?.name ?: (branch?.name ?: "Sandos Thoraipakkam")
+            // Show floating map Navigate chip only when an active order is on bike (idle pulse card already provides it below)
+            if (online && activeOrder != null) {
+                val (navTarget, navLabel) = resolveHomeNavigationTarget(activeOrder, branch, kitchenPoint)
                 Surface(
                     onClick = { launchNavigation(context, navTarget, navLabel) },
                     shape = RiderPillShape,
@@ -319,7 +322,7 @@ fun RiderHomeScreen(
                     shadowElevation = 5.dp,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 52.dp),
+                        .padding(end = 14.dp, bottom = 12.dp),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -336,39 +339,21 @@ fun RiderHomeScreen(
                     }
                 }
             }
-
-            // Live Kitchen Heat Ring badge floating cleanly on the map above the sheet
-            if (pulse != null) {
-                val chanceText = when (pulse.expectedPickupChance) {
-                    PickupChance.HIGH -> tr(S.PULSE_HIGH)
-                    PickupChance.MEDIUM -> tr(S.PULSE_MEDIUM)
-                    PickupChance.LOW -> tr(S.PULSE_LOW)
-                }
-                MapKitchenPulsePill(
-                    grillingCount = pulse.grillingOrdersCount,
-                    chance = pulse.expectedPickupChance,
-                    label = chanceText,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 16.dp, bottom = 52.dp),
-                )
-            }
         }
 
-        // Bottom Floating Cockpit Sheet
+        // Bottom Docked Cockpit Panel (cleanly below map, comfortable spacing above nav bar)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.52f)
-                .align(Alignment.BottomCenter),
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                .weight(1.08f),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             color = c.canvas,
             border = BorderStroke(1.dp, c.hairline),
-            shadowElevation = if (c.isDark) 0.dp else 10.dp,
+            shadowElevation = if (c.isDark) 0.dp else 8.dp,
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Subtle grab handle
@@ -385,26 +370,43 @@ fun RiderHomeScreen(
                 }
 
                 if (!state.networkOnline) {
-                    item { CompactBanner(tr(S.NETWORK_OFFLINE), Icons.Rounded.WifiOff, c.amber, c.amberSoft) }
+                    item {
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            CompactBanner(tr(S.NETWORK_OFFLINE), Icons.Rounded.WifiOff, c.amber, c.amberSoft)
+                        }
+                    }
                 }
                 if (state.pendingSyncCount > 0) {
-                    item { CompactBanner(tr(S.PENDING_SYNC, state.pendingSyncCount), Icons.Rounded.Sync, c.amber, c.amberSoft) }
+                    item {
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            CompactBanner(tr(S.PENDING_SYNC, state.pendingSyncCount), Icons.Rounded.Sync, c.amber, c.amberSoft)
+                        }
+                    }
                 }
 
                 state.lastDeliveredPayout?.let { payout ->
                     item {
-                        DeliveredCelebrationRow(payout = payout) {
-                            onAction(RiderAction.DismissDeliveredBanner)
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            DeliveredCelebrationRow(payout = payout) {
+                                onAction(RiderAction.DismissDeliveredBanner)
+                            }
                         }
                     }
                 }
 
                 // Today's compact KPI strip + Streak bar
-                item { CompactKpiAndStreakCard(state) }
+                item {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        CompactKpiAndStreakCard(state)
+                    }
+                }
 
                 if (!online) {
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             Text(
                                 text = tr(S.OFFLINE_HINT),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -418,7 +420,7 @@ fun RiderHomeScreen(
                         }
                     }
                 } else {
-                    // Quick Shift Pill Dock
+                    // Edge-to-edge scrolling Quick Shift Pill Dock
                     item {
                         QuickShiftPillDock(
                             state = state,
@@ -434,6 +436,7 @@ fun RiderHomeScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(c.amberSoft)
                                     .border(1.dp, c.amber.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
@@ -455,7 +458,9 @@ fun RiderHomeScreen(
 
                     state.activeOrder?.let { order ->
                         item {
-                            ActiveBannerCard(order = order, onOpenActive = onOpenActive)
+                            Box(Modifier.padding(horizontal = 16.dp)) {
+                                ActiveBannerCard(order = order, onOpenActive = onOpenActive)
+                            }
                         }
                     }
 
@@ -465,17 +470,29 @@ fun RiderHomeScreen(
                                 text = tr(S.AVAILABLE_ORDERS),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = c.textPrimary,
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
                         items(state.available, key = { it.offerId }) { offer ->
-                            AvailableOfferCard(offer) { onAction(RiderAction.AcceptOffer(offer.offerId)) }
+                            Box(Modifier.padding(horizontal = 16.dp)) {
+                                AvailableOfferCard(offer) { onAction(RiderAction.AcceptOffer(offer.offerId)) }
+                            }
                         }
                     } else if (state.activeOrder == null) {
                         if (pulse != null && !onBreak) {
-                            item { ReturnToKitchenPulseCard(pulse) }
+                            item {
+                                ReturnToKitchenPulseCard(
+                                    pulse = pulse,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
                         } else {
                             item {
-                                SandosSurfaceCard(color = c.cardElevated, padding = 14.dp) {
+                                SandosSurfaceCard(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = c.cardElevated,
+                                    padding = 14.dp,
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -526,7 +543,25 @@ fun RiderHomeScreen(
     }
 }
 
-private fun shortBranchLabel(name: String?, area: String?): String {
+internal fun resolveHomeNavigationTarget(
+    activeOrder: RiderOrder?,
+    branch: Branch?,
+    kitchenPoint: GeoPoint = MapGeoMath.sanitizePoint(branch?.lat, branch?.lng),
+): Pair<GeoPoint, String> {
+    if (activeOrder == null) {
+        return kitchenPoint to (branch?.name ?: "Sandos Thoraipakkam")
+    }
+    val preKitchen = activeOrder.status == OrderStatus.ASSIGNED || activeOrder.status == OrderStatus.AT_KITCHEN
+    val target = if (preKitchen) {
+        kitchenPoint
+    } else {
+        MapGeoMath.sanitizePoint(activeOrder.drop.lat, activeOrder.drop.lng, kitchenPoint)
+    }
+    val label = if (preKitchen) (branch?.name ?: "Sandos Thoraipakkam") else activeOrder.customer.name
+    return target to label
+}
+
+internal fun shortBranchLabel(name: String?, area: String?): String {
     val cleanArea = area?.trim().orEmpty()
     val cleanName = name?.trim().orEmpty().removePrefix("Sandos ").trim()
     return when {
@@ -747,6 +782,7 @@ private fun QuickShiftPillDock(
     onAction: (RiderAction) -> Unit,
 ) {
     LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {

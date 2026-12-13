@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -22,17 +23,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,8 +77,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.sandos.rider.data.api.BagColorTag
 import com.sandos.rider.data.api.DemoFixturesV11
 import com.sandos.rider.data.api.DispatchOffer
@@ -111,14 +110,12 @@ fun IncomingOrderOfferSheet(
     rainGloveMode: Boolean = false,
     fuelRatePerKm: Double = NetProfitCalculator.DEFAULT_FUEL_RATE,
 ) {
-    Dialog(
-        onDismissRequest = {},
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
-        ),
+    BackHandler(enabled = true) {}
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {},
+        color = SandosTheme.colors.canvas,
     ) {
         IncomingOrderOfferContent(
             offer = offer,
@@ -199,13 +196,13 @@ internal fun IncomingOrderOfferContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(c.canvas),
+            .background(c.canvas)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         // 1. Pinned Top Strip: Draining bar + tabular timer pill + Decline button
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(top = 8.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -384,7 +381,7 @@ internal fun IncomingOrderOfferContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp)
+                        .height(136.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .border(1.dp, c.hairline, RoundedCornerShape(14.dp)),
                 ) {
@@ -426,23 +423,19 @@ internal fun IncomingOrderOfferContent(
             Spacer(Modifier.height(4.dp))
         }
 
-        // 5. Pinned Bottom Action Bar: Always visible above nav bar / gesture pill
+        // 5. Pinned Bottom Action Bar: Always visible above nav bar / safeDrawing inset
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = c.canvas,
             tonalElevation = 2.dp,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding(),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(color = c.hairline, thickness = 1.dp)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 10.dp, bottom = 16.dp),
                 ) {
                     if (rainGloveMode) {
                         HoldToAcceptButton(
@@ -716,6 +709,22 @@ private fun SmartProfitOfferBatchPreview() {
             IncomingOrderOfferContent(
                 offer = offer,
                 secondsLeft = 27,
+                onAccept = {},
+                onDecline = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+private fun SmartProfitOfferCompactPreview() {
+    SandosRiderTheme(darkTheme = true) {
+        CompositionLocalProvider(LocalLang provides Lang.EN) {
+            val offer = DemoFixturesV11.corridorBatchOffer(System.currentTimeMillis())
+            IncomingOrderOfferContent(
+                offer = offer,
+                secondsLeft = 21,
                 onAccept = {},
                 onDecline = {},
             )

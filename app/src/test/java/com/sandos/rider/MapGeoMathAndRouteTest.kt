@@ -1,8 +1,10 @@
 package com.sandos.rider
 
+import com.sandos.rider.data.api.DemoFixturesV11
 import com.sandos.rider.data.api.DemoRiderRepository
 import com.sandos.rider.data.api.DemoScenario
 import com.sandos.rider.data.api.GeoPoint
+import com.sandos.rider.data.api.OrderStatus
 import com.sandos.rider.data.auth.InMemoryTokenStore
 import com.sandos.rider.data.offline.OfflineActionQueue
 import com.sandos.rider.data.prefs.AppSettings
@@ -14,6 +16,8 @@ import com.sandos.rider.domain.OsrmPolylineCodec
 import com.sandos.rider.location.TrackingController
 import com.sandos.rider.ui.RiderAction
 import com.sandos.rider.ui.RiderViewModel
+import com.sandos.rider.ui.screens.resolveHomeNavigationTarget
+import com.sandos.rider.ui.screens.shortBranchLabel
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -187,5 +191,32 @@ class MapGeoMathAndRouteTest {
         vm.dispatch(RiderAction.RefreshLocation)
         runCurrent()
         assertEquals(fallbackFix, vm.state.value.riderLocation)
+    }
+
+    @Test
+    fun homeHudBranchLabelAndNavigationTargetSanitizeMissingCoordinates() {
+        assertEquals("Thoraipakkam", shortBranchLabel("Sandos Thoraipakkam", "OMR"))
+        assertEquals("Velachery", shortBranchLabel("", "Velachery"))
+        assertEquals("Thoraipakkam", shortBranchLabel(null, null))
+
+        val offer = DemoFixturesV11.corridorBatchOffer(1_700_000_000_000L)
+        val branch = offer.order.branch
+
+        val (idleTarget, idleLabel) = resolveHomeNavigationTarget(null, branch)
+        assertEquals(branch.lat, idleTarget.lat, 1e-6)
+        assertEquals(branch.name, idleLabel)
+
+        val assigned = offer.order.copy(status = OrderStatus.ASSIGNED)
+        val (prePickupTarget, prePickupLabel) = resolveHomeNavigationTarget(assigned, branch)
+        assertEquals(branch.lat, prePickupTarget.lat, 1e-6)
+        assertEquals(branch.name, prePickupLabel)
+
+        val enRouteZeroDrop = offer.order.copy(
+            status = OrderStatus.PICKED_UP,
+            drop = offer.order.drop.copy(lat = 0.0, lng = 0.0),
+        )
+        val (safeDropTarget, dropLabel) = resolveHomeNavigationTarget(enRouteZeroDrop, branch)
+        assertEquals(branch.lat, safeDropTarget.lat, 1e-6)
+        assertEquals(enRouteZeroDrop.customer.name, dropLabel)
     }
 }
