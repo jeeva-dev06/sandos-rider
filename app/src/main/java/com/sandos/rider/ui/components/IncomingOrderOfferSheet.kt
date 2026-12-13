@@ -384,17 +384,17 @@ internal fun IncomingOrderOfferContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(88.dp)
+                        .height(148.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .border(1.dp, c.hairline, RoundedCornerShape(14.dp)),
                 ) {
-                    TacticalOmrMapCanvas(
+                    SandosStreetMap(
                         modifier = Modifier.fillMaxSize(),
                         kitchenLat = offer.order.branch.lat,
                         kitchenLng = offer.order.branch.lng,
                         stops = stops,
                         compactCorridor = true,
-                        showGatePins = false,
+                        interactive = false,
                     )
                     Text(
                         text = tr(S.OFFER_PICKUP_AWAY, Format.distance(offer.pickupDistanceKm)),

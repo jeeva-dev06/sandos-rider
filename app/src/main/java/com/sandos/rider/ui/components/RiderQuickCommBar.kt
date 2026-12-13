@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sandos.rider.data.api.GeoPoint
+import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.i18n.Lang
 import com.sandos.rider.i18n.LocalLang
 import com.sandos.rider.i18n.QuickChat
@@ -163,8 +164,9 @@ fun RiderQuickCommBar(
 }
 
 internal fun launchNavigation(context: Context, target: GeoPoint, label: String) {
-    val lat = target.lat
-    val lng = target.lng
+    val safeTarget = MapGeoMath.sanitizePoint(target)
+    val lat = safeTarget.lat
+    val lng = safeTarget.lng
     val mapsIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$lat,$lng&mode=d"))
         .setPackage("com.google.android.apps.maps")
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

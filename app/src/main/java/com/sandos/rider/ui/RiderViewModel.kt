@@ -63,6 +63,7 @@ import com.sandos.rider.domain.DeliveryCommand
 import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryError
 import com.sandos.rider.domain.DeliveryStateMachine
+import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.NetProfitCalculator
 import com.sandos.rider.domain.RelayCommand
 import com.sandos.rider.domain.RelayError
@@ -90,11 +91,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -120,6 +123,7 @@ class RiderViewModel(
     private val locationProvider: suspend () -> GeoPoint? = { null },
     private val voice: VoiceAnnouncer = VoiceAnnouncer.None,
     private val statementExporter: StatementExporter? = null,
+    private val locationUpdates: Flow<GeoPoint?> = emptyFlow(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RiderUiState())
@@ -188,6 +192,15 @@ class RiderViewModel(
                 .catch { }
                 .collect { event -> if (_state.value.isLoggedIn) handleEvent(event) }
         }
+        viewModelScope.launch {
+            locationUpdates
+                .catch { }
+                .collect { pt ->
+                    if (pt != null && MapGeoMath.isValidPoint(pt)) {
+                        _state.update { it.copy(riderLocation = pt) }
+                    }
+                }
+        }
     }
 
     // ------------------------------------------------------------------ dispatch
@@ -212,7 +225,11 @@ class RiderViewModel(
             RiderAction.ToggleDuty -> toggleDuty()
             is RiderAction.AcceptOffer -> acceptOffer(action.offerId)
             is RiderAction.DeclineOffer -> declineOffer(action.offerId, action.reason)
-            RiderAction.Refresh -> if (_state.value.isLoggedIn) viewModelScope.launch { refreshAll(userInitiated = true) }
+            RiderAction.Refresh -> if (_state.value.isLoggedIn) viewModelScope.launch {
+                primeRiderLocation()
+                refreshAll(userInitiated = true)
+            }
+            RiderAction.RefreshLocation -> viewModelScope.launch { primeRiderLocation() }
 
             // delivery lifecycle
             RiderAction.ReachedKitchen -> reachKitchen()
@@ -312,7 +329,10 @@ class RiderViewModel(
             return
         }
         _state.update { it.copy(isLoggedIn = true, rider = rider) }
-        viewModelScope.launch { refreshAll(userInitiated = false) }
+        viewModelScope.launch {
+            primeRiderLocation()
+            refreshAll(userInitiated = false)
+        }
     }
 
     private fun requestOtp(phone: String) {
@@ -543,7 +563,10 @@ class RiderViewModel(
                         offerTicker = null
                     }
                     updateTracking()
-                    if (duty == DutyStatus.ONLINE) loadAvailable(r)
+                    if (duty == DutyStatus.ONLINE) {
+                        primeRiderLocation()
+                        loadAvailable(r)
+                    }
                 }
                 is RiderResult.Failure -> {
                     _state.update { it.copy(dutyBusy = false) }
@@ -1136,6 +1159,13 @@ class RiderViewModel(
             throw e
         } catch (e: Exception) {
             toast(S.ERR_GENERIC, isError = true)
+        }
+    }
+
+    private suspend fun primeRiderLocation() {
+        val pt = currentLocation() ?: return
+        if (MapGeoMath.isValidPoint(pt)) {
+            _state.update { it.copy(riderLocation = pt) }
         }
     }
 
@@ -1911,6 +1941,7 @@ class RiderViewModel(
                     locationProvider = { container.lastKnownLocation() },
                     voice = container.newVoiceAnnouncer(),
                     statementExporter = container.statementExporter,
+                    locationUpdates = container.liveLocation,
                 )
             }
         }

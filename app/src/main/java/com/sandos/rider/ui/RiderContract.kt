@@ -14,6 +14,7 @@ import com.sandos.rider.data.api.UnreachableResolution
 import com.sandos.rider.data.api.DispatchOffer
 import com.sandos.rider.data.api.DutyStatus
 import com.sandos.rider.data.api.Earnings
+import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.PaymentCollectedMode
 import com.sandos.rider.data.api.RejectReason
 import com.sandos.rider.data.api.RiderOrder
@@ -124,6 +125,7 @@ data class RiderUiState(
     val autoSunlightMode: Boolean = false,
     val keepScreenOnActive: Boolean = true,
     val selectedChartDayIndex: Int? = null,
+    val riderLocation: GeoPoint? = null,
 )
 
 sealed interface StatementExport {
@@ -223,4 +225,5 @@ sealed interface RiderAction {
     data class SetKeepScreenOn(val enabled: Boolean) : RiderAction
     data class SelectEarningsDay(val index: Int) : RiderAction
     data object TestVoiceCue : RiderAction
+    data object RefreshLocation : RiderAction
 }

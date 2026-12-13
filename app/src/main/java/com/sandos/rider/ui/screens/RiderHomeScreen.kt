@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Security
@@ -94,6 +95,7 @@ import com.sandos.rider.data.api.DispatchOffer
 import com.sandos.rider.data.api.DropAddress
 import com.sandos.rider.data.api.DutyStatus
 import com.sandos.rider.data.api.Earnings
+import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.KitchenReturnPulse
 import com.sandos.rider.data.api.KitchenStatus
 import com.sandos.rider.data.api.OrderItem
@@ -102,6 +104,7 @@ import com.sandos.rider.data.api.PaymentMode
 import com.sandos.rider.data.api.PickupChance
 import com.sandos.rider.data.api.RiderOrder
 import com.sandos.rider.data.api.RiderProfile
+import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.ShiftControlsReducer
 import com.sandos.rider.i18n.Lang
 import com.sandos.rider.i18n.LocalLang
@@ -116,10 +119,11 @@ import com.sandos.rider.ui.components.IntelligencePill
 import com.sandos.rider.ui.components.MapKitchenPulsePill
 import com.sandos.rider.ui.components.ReturnToKitchenPulseCard
 import com.sandos.rider.ui.components.RiderPillShape
+import com.sandos.rider.ui.components.SandosStreetMap
 import com.sandos.rider.ui.components.SandosSurfaceCard
 import com.sandos.rider.ui.components.ShiftControlsPanel
-import com.sandos.rider.ui.components.TacticalOmrMapCanvas
 import com.sandos.rider.ui.components.TacticalStopMarker
+import com.sandos.rider.ui.components.launchNavigation
 import com.sandos.rider.ui.components.softShadow
 import com.sandos.rider.ui.theme.SandosRiderTheme
 import com.sandos.rider.ui.theme.SandosTheme
@@ -167,22 +171,35 @@ fun RiderHomeScreen(
     }.orEmpty()
 
     Box(modifier = modifier.fillMaxSize().background(c.canvas)) {
-        // Top 56% Tactical Map Backdrop
+        val kitchenPoint = MapGeoMath.sanitizePoint(branch?.lat, branch?.lng)
+        val liveRiderPoint = state.riderLocation ?: if (state.demoMode && online) {
+            GeoPoint(12.9355, 80.2338)
+        } else {
+            null
+        }
+
+        // Top 56% Real Interactive Street Map Backdrop
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.56f)
                 .align(Alignment.TopCenter),
         ) {
-            TacticalOmrMapCanvas(
+            SandosStreetMap(
                 modifier = Modifier.fillMaxSize(),
                 online = online,
-                kitchenLat = branch?.lat ?: 12.9400,
-                kitchenLng = branch?.lng ?: 80.2300,
+                kitchenLat = kitchenPoint.lat,
+                kitchenLng = kitchenPoint.lng,
+                riderLat = liveRiderPoint?.lat,
+                riderLng = liveRiderPoint?.lng,
                 stops = activeStops,
                 pickupChance = pulse?.expectedPickupChance ?: PickupChance.HIGH,
                 showRadarOnRider = online && state.activeOrder == null,
                 dimWhenOffline = true,
+                interactive = true,
+                recenterAlignment = Alignment.BottomEnd,
+                recenterPadding = PaddingValues(end = 16.dp, bottom = if (online) 98.dp else 52.dp),
+                onRecenter = { onAction(RiderAction.RefreshLocation) },
             )
 
             // Subtle bottom fade into the floating cockpit sheet
@@ -284,6 +301,37 @@ fun RiderHomeScreen(
                             contentDescription = tr(S.SOS),
                             tint = c.crimson,
                             modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            if (online) {
+                val navTarget = state.activeOrder?.let { ord ->
+                    val preKitchen = ord.status == OrderStatus.ASSIGNED || ord.status == OrderStatus.AT_KITCHEN
+                    if (preKitchen) kitchenPoint else MapGeoMath.sanitizePoint(ord.drop.lat, ord.drop.lng, kitchenPoint)
+                } ?: kitchenPoint
+                val navLabel = state.activeOrder?.customer?.name ?: (branch?.name ?: "Sandos Thoraipakkam")
+                Surface(
+                    onClick = { launchNavigation(context, navTarget, navLabel) },
+                    shape = RiderPillShape,
+                    color = c.ember,
+                    shadowElevation = 5.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 52.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(Icons.Rounded.Navigation, contentDescription = null, tint = c.onEmber, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = tr(S.NAVIGATE),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.onEmber,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
                 }

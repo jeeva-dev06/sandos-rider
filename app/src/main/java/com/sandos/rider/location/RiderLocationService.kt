@@ -29,6 +29,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.sandos.rider.R
 import com.sandos.rider.SandosRiderApp
+import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.LocationPing
 import com.sandos.rider.i18n.Lang
 import com.sandos.rider.i18n.RiderStrings
@@ -249,6 +250,9 @@ class RiderLocationService : LifecycleService() {
     }
 
     private fun onLocation(location: Location) {
+        runCatching {
+            (application as SandosRiderApp).container.publishLocation(GeoPoint(location.latitude, location.longitude))
+        }
         val battery = batteryPct()
         val policy = AdaptiveLocationPolicy.policyFor(mode, battery) ?: return
         if (policy != activePolicy) {

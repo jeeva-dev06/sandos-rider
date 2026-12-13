@@ -1,0 +1,151 @@
+package com.sandos.rider.data.map
+
+import android.content.Context
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.sandos.rider.BuildConfig
+import com.sandos.rider.data.api.GeoPoint
+import com.sandos.rider.domain.MapGeoMath
+import com.sandos.rider.domain.OsrmPolylineCodec
+import com.sandos.rider.domain.RoadRoute
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Shared Coil [ImageLoader] and OkHttp client for CartoDB / OpenStreetMap street tiles.
+ * Sends a compliant User-Agent and persists a bounded 48 MB disk cache in `cacheDir/map_tiles`.
+ */
+object SandosMapTileLoader {
+
+    private const val TILE_CACHE_DIR = "map_tiles"
+    private const val MAX_DISK_BYTES = 48L * 1024L * 1024L
+
+    @Volatile
+    private var sharedClient: OkHttpClient? = null
+
+    @Volatile
+    private var sharedLoader: ImageLoader? = null
+
+    fun client(): OkHttpClient {
+        sharedClient?.let { return it }
+        return synchronized(this) {
+            sharedClient ?: OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val req = chain.request().newBuilder()
+                        .header("User-Agent", "SandosRider/${BuildConfig.VERSION_NAME} (https://sandos.in)")
+                        .build()
+                    chain.proceed(req)
+                }
+                .build()
+                .also { sharedClient = it }
+        }
+    }
+
+    fun getOrCreate(context: Context): ImageLoader {
+        sharedLoader?.let { return it }
+        val appContext = context.applicationContext
+        return synchronized(this) {
+            sharedLoader ?: ImageLoader.Builder(appContext)
+                .okHttpClient(client())
+                .memoryCache {
+                    MemoryCache.Builder(appContext)
+                        .maxSizePercent(0.15)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(File(appContext.cacheDir, TILE_CACHE_DIR))
+                        .maxSizeBytes(MAX_DISK_BYTES)
+                        .build()
+                }
+                .crossfade(120)
+                .build()
+                .also { sharedLoader = it }
+        }
+    }
+
+    fun trimMemory() {
+        sharedLoader?.memoryCache?.clear()
+    }
+}
+
+/**
+ * Fetches road-following driving polylines from OSRM (`router.project-osrm.org`), falling back
+ * immediately and cleanly to direct geodesic/straight segments when offline or timed out.
+ */
+object OsrmRouteProvider {
+
+    private const val MAX_CACHE_ENTRIES = 40
+    private const val OSRM_BASE = "https://router.project-osrm.org/route/v1/driving/"
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val cache = object : LinkedHashMap<String, RoadRoute>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RoadRoute>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
+
+    @Serializable
+    private data class OsrmResponse(
+        val code: String = "",
+        val routes: List<OsrmRouteItem> = emptyList(),
+    )
+
+    @Serializable
+    private data class OsrmRouteItem(
+        val geometry: String = "",
+        val distance: Double = 0.0,
+        val duration: Double = 0.0,
+    )
+
+    fun fallbackFor(waypoints: List<GeoPoint>): RoadRoute =
+        RoadRoute(points = OsrmPolylineCodec.fallbackRoute(waypoints), isRoadSnapped = false)
+
+    suspend fun routeFor(waypoints: List<GeoPoint>): RoadRoute {
+        val clean = OsrmPolylineCodec.fallbackRoute(waypoints)
+        if (clean.size < 2) return RoadRoute(points = clean, isRoadSnapped = false)
+
+        val key = OsrmPolylineCodec.cacheKey(clean)
+        synchronized(cache) { cache[key] }?.let { return it }
+
+        val coords = clean.joinToString(";") { "${it.lng},${it.lat}" }
+        val url = "${OSRM_BASE}$coords?overview=full&geometries=polyline6&alternatives=false"
+
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder().url(url).get().build()
+                SandosMapTileLoader.client().newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching null
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank()) return@runCatching null
+                    val parsed = json.decodeFromString(OsrmResponse.serializer(), body)
+                    val first = parsed.routes.firstOrNull() ?: return@runCatching null
+                    val decoded = OsrmPolylineCodec.decode(first.geometry, precision = 1_000_000.0)
+                        .filter { MapGeoMath.isValidPoint(it) }
+                    if (decoded.size < 2) return@runCatching null
+                    RoadRoute(
+                        points = decoded,
+                        distanceMeters = first.distance,
+                        durationSeconds = first.duration,
+                        isRoadSnapped = true,
+                    )
+                }
+            }.getOrNull()
+        }
+
+        val resolved = fetched ?: RoadRoute(points = clean, isRoadSnapped = false)
+        if (resolved.isRoadSnapped) {
+            synchronized(cache) { cache[key] = resolved }
+        }
+        return resolved
+    }
+}

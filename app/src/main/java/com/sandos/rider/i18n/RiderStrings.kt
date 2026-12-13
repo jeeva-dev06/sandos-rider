@@ -412,6 +412,7 @@ enum class S(val en: String, val ta: String) {
     PROFILE_AUDIO_SECTION("Helmet Co-Pilot Audio", "Helmet குரல் உதவி"),
     PROFILE_FLEET_SECTION("Fleet & Support", "Fleet & உதவி"),
     PIN_ENTERED_COUNT("4 digits entered", "4 இலக்கம் போட்டாச்சு"),
+    MAP_RECENTER("Recenter", "மையப்படுத்து"),
     ;
 }
 

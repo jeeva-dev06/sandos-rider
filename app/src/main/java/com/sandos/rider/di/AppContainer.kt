@@ -29,6 +29,7 @@ import com.sandos.rider.data.offline.toPickupRequest
 import com.sandos.rider.data.prefs.AppSettings
 import com.sandos.rider.data.prefs.DataStoreSettingsRepository
 import com.sandos.rider.data.prefs.SettingsRepository
+import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.location.RiderLocationService
 import com.sandos.rider.location.TrackingController
 import com.sandos.rider.pdf.MonthlyEarningsPdfGenerator
@@ -39,10 +40,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -99,6 +102,17 @@ class AppContainer(context: Context) {
     /** One TextToSpeech-backed announcer per view-model; released in onCleared. */
     fun newVoiceAnnouncer(): VoiceAnnouncer = RiderVoiceAnnouncer(appContext)
 
+    private val _liveLocation = MutableStateFlow<GeoPoint?>(null)
+
+    /** Latest validated GPS fix from fused location or background tracking service. */
+    val liveLocation: StateFlow<GeoPoint?> = _liveLocation.asStateFlow()
+
+    fun publishLocation(point: GeoPoint?) {
+        if (point != null && MapGeoMath.isValidPoint(point)) {
+            _liveLocation.value = point
+        }
+    }
+
     val offlineQueue: OfflineActionQueue = OfflineActionQueue(File(appContext.filesDir, "offline_actions.json"))
 
     val tracking: TrackingController = TrackingController { mode, activeOrderId ->
@@ -145,7 +159,7 @@ class AppContainer(context: Context) {
             withTimeoutOrNull(LOCATION_TIMEOUT_MS) {
                 @Suppress("MissingPermission")
                 val location = fusedClient.lastLocation.await()
-                location?.let { GeoPoint(it.latitude, it.longitude) }
+                location?.let { GeoPoint(it.latitude, it.longitude) }?.also { publishLocation(it) }
             }
         } catch (e: CancellationException) {
             throw e

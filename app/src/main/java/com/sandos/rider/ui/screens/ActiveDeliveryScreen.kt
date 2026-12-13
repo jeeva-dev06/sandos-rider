@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -105,6 +106,7 @@ import com.sandos.rider.domain.BatchOrderCoordinator
 import com.sandos.rider.domain.BatchState
 import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryError
+import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.UpiPayment
 import com.sandos.rider.domain.WaitPayCalculator
 import com.sandos.rider.domain.WaitPayStatus
@@ -129,10 +131,10 @@ import com.sandos.rider.ui.components.RiderHapticEvent
 import com.sandos.rider.ui.components.RiderHaptics
 import com.sandos.rider.ui.components.RiderPillShape
 import com.sandos.rider.ui.components.RiderQuickCommBar
+import com.sandos.rider.ui.components.SandosStreetMap
 import com.sandos.rider.ui.components.SandosSurfaceCard
 import com.sandos.rider.ui.components.SlideToConfirmBar
 import com.sandos.rider.ui.components.SlidingSegmentedPill
-import com.sandos.rider.ui.components.TacticalOmrMapCanvas
 import com.sandos.rider.ui.components.TacticalStopMarker
 import com.sandos.rider.ui.components.UnreachableProtocolSheet
 import com.sandos.rider.ui.components.launchNavigation
@@ -257,10 +259,21 @@ fun ActiveDeliveryScreen(
     val bagColorOk = batch == null || !batch.isBatched || focusedSlot?.bagColorVerified != false
     val preKitchenExit = status == OrderStatus.ASSIGNED || status == OrderStatus.AT_KITCHEN
 
-    val navTarget = if (preKitchenExit) GeoPoint(order.branch.lat, order.branch.lng) else GeoPoint(order.drop.lat, order.drop.lng)
+    val kitchenPt = remember(order.branch.lat, order.branch.lng) {
+        MapGeoMath.sanitizePoint(order.branch.lat, order.branch.lng)
+    }
+    val dropPt = remember(order.drop.lat, order.drop.lng, kitchenPt) {
+        MapGeoMath.sanitizePoint(order.drop.lat, order.drop.lng, kitchenPt)
+    }
+    val navTarget = if (preKitchenExit) kitchenPt else dropPt
     val navLabel = if (preKitchenExit) order.branch.name else order.customer.name
     val distKm = if (preKitchenExit) 0.6 else order.distanceKm
     val etaMins = ((distKm / 0.35).roundToInt()).coerceIn(2, 28)
+    val effectiveRiderPt = state.riderLocation ?: if (state.demoMode) {
+        GeoPoint(12.9355, 80.2338)
+    } else {
+        null
+    }
 
     val mapStops = remember(order, batch) {
         if (batch != null && batch.isBatched) {
@@ -292,22 +305,27 @@ fun ActiveDeliveryScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(c.canvas)) {
-        // Top 36% Live Tactical Route Map
+        // Top 37% Live Interactive Street Map
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.37f)
                 .align(Alignment.TopCenter),
         ) {
-            TacticalOmrMapCanvas(
+            SandosStreetMap(
                 modifier = Modifier.fillMaxSize(),
                 online = true,
-                kitchenLat = order.branch.lat,
-                kitchenLng = order.branch.lng,
+                kitchenLat = kitchenPt.lat,
+                kitchenLng = kitchenPt.lng,
+                riderLat = effectiveRiderPt?.lat,
+                riderLng = effectiveRiderPt?.lng,
                 stops = mapStops,
                 highlightKitchenToFirst = preKitchenExit,
                 showRadarOnRider = false,
-                showGatePins = false,
+                interactive = true,
+                recenterAlignment = Alignment.BottomStart,
+                recenterPadding = PaddingValues(start = 14.dp, bottom = 26.dp),
+                onRecenter = { onAction(RiderAction.RefreshLocation) },
             )
 
             Box(
