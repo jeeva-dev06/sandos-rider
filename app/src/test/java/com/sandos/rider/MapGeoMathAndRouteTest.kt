@@ -104,12 +104,39 @@ class MapGeoMathAndRouteTest {
         assertTrue(tiles.isNotEmpty())
         assertTrue(tiles.all { it.zoom == 14 && it.sizePx > 256f })
 
-        val darkUrl = MapGeoMath.tileUrl(14, 11842, 7612, darkMode = true)
-        val lightUrl = MapGeoMath.tileUrl(14, 11842, 7612, darkMode = false)
-        val fallbackUrl = MapGeoMath.tileUrl(14, 11842, 7612, darkMode = true, useFallbackOsm = true)
-        assertTrue(darkUrl.contains("/dark_all/14/11842/7612@2x.png"))
-        assertTrue(lightUrl.contains("/rastertiles/voyager/14/11842/7612@2x.png"))
-        assertEquals("https://tile.openstreetmap.org/14/11842/7612.png", fallbackUrl)
+        val osmUrl = MapGeoMath.tileUrl(14, 11842, 7612)
+        assertEquals("https://tile.openstreetmap.org/14/11842/7612.png", osmUrl)
+        assertFalse(osmUrl.contains("cartocdn"))
+        assertEquals("sandos_map_tiles_v2", MapDefaults.TILE_CACHE_DIR)
+        assertEquals("osm_v2_14_11842_7612", MapGeoMath.tileCacheKey(14, 11842, 7612))
+    }
+
+    @Test
+    fun midnightCockpitColorMatrixTransformsDaylightOsmToDarkObsidian() {
+        val m = MapGeoMath.midnightCockpitColorMatrix()
+        assertEquals(20, m.size)
+
+        fun applyMatrix(r: Float, g: Float, b: Float, a: Float = 255f): List<Float> {
+            val outR = (m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4]).coerceIn(0f, 255f)
+            val outG = (m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9]).coerceIn(0f, 255f)
+            val outB = (m[10] * r + m[11] * g + m[12] * b + m[13] * a + m[14]).coerceIn(0f, 255f)
+            val outA = (m[15] * r + m[16] * g + m[17] * b + m[18] * a + m[19]).coerceIn(0f, 255f)
+            return listOf(outR, outG, outB, outA)
+        }
+
+        // Standard OSM land background (#F2EFE9) becomes dark obsidian (< 45).
+        val darkLand = applyMatrix(242f, 239f, 233f)
+        assertTrue("Expected dark land R < 45, got ${darkLand[0]}", darkLand[0] < 45f)
+        assertTrue("Expected dark land G < 45, got ${darkLand[1]}", darkLand[1] < 45f)
+        assertTrue("Expected dark land B < 45, got ${darkLand[2]}", darkLand[2] < 45f)
+        assertEquals(255f, darkLand[3], 0.1f)
+
+        // Dark OSM street labels (#333333) become crisp light labels (> 170).
+        val lightLabel = applyMatrix(51f, 51f, 51f)
+        assertTrue("Expected light label R > 170, got ${lightLabel[0]}", lightLabel[0] > 170f)
+        assertTrue("Expected light label G > 170, got ${lightLabel[1]}", lightLabel[1] > 170f)
+        assertTrue("Expected light label B > 170, got ${lightLabel[2]}", lightLabel[2] > 170f)
+        assertEquals(255f, lightLabel[3], 0.1f)
     }
 
     @Test

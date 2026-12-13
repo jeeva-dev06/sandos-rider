@@ -23,6 +23,7 @@ object MapDefaults {
     const val MAX_ZOOM = 18.0
     const val DEFAULT_ZOOM = 14.5
     const val TILE_PX = 256.0
+    const val TILE_CACHE_DIR = "sandos_map_tiles_v2"
     private const val MAX_MERCATOR_LAT = 85.05112878
     private const val ZERO_EPS = 0.0001
     internal const val MAX_LAT_SPAN_CLAMP = MAX_MERCATOR_LAT
@@ -223,17 +224,34 @@ object MapGeoMath {
     }
 
     /**
-     * Real street map tiles matching Midnight Cockpit (`dark_all`) and Chennai Noon (`voyager`),
-     * with OpenStreetMap standard tiles as automatic fallback.
+     * Keyless OpenStreetMap raster street tiles (no CARTO key or API key required).
      */
-    fun tileUrl(zoom: Int, x: Int, y: Int, darkMode: Boolean, useFallbackOsm: Boolean = false): String {
-        if (useFallbackOsm) {
-            return "https://tile.openstreetmap.org/$zoom/$x/$y.png"
-        }
-        val shards = arrayOf("a", "b", "c", "d")
-        val shard = shards[abs(x + y) % shards.size]
-        val stylePath = if (darkMode) "dark_all" else "rastertiles/voyager"
-        return "https://$shard.basemaps.cartocdn.com/$stylePath/$zoom/$x/$y@2x.png"
+    fun tileUrl(zoom: Int, x: Int, y: Int): String =
+        "https://tile.openstreetmap.org/$zoom/$x/$y.png"
+
+    /** Versioned cache key ensuring upgraded installs purge pre-v2.0.4 CARTO tiles cleanly. */
+    fun tileCacheKey(zoom: Int, x: Int, y: Int): String =
+        "osm_v2_${zoom}_${x}_$y"
+
+    /**
+     * 4x5 RGBA ColorMatrix converting daylight OSM tiles into a warm dark-obsidian Midnight Cockpit
+     * palette (desaturated inverted luminance with warm-slate road/label contrast, alpha untouched).
+     */
+    fun midnightCockpitColorMatrix(): FloatArray {
+        val sat = 0.28f
+        val invSat = 1f - sat
+        val wR = 0.2126f
+        val wG = 0.7152f
+        val wB = 0.0722f
+        val sR = -0.84f
+        val sG = -0.84f
+        val sB = -0.82f
+        return floatArrayOf(
+            sR * (invSat * wR + sat), sR * (invSat * wG), sR * (invSat * wB), 0f, 224f,
+            sG * (invSat * wR), sG * (invSat * wG + sat), sG * (invSat * wB), 0f, 225f,
+            sB * (invSat * wR), sB * (invSat * wG), sB * (invSat * wB + sat), 0f, 228f,
+            0f, 0f, 0f, 1f, 0f,
+        )
     }
 }
 

@@ -36,7 +36,7 @@ data class TacticalStopMarker(
 
 /**
  * Compatibility facade preserving existing callers while rendering the real interactive
- * [SandosStreetMap] with CartoDB/OSM street tiles and OSRM road polylines.
+ * [SandosStreetMap] with keyless OpenStreetMap street tiles and OSRM road polylines.
  */
 @Composable
 fun TacticalOmrMapCanvas(

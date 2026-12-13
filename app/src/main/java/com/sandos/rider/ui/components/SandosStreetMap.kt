@@ -47,6 +47,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -83,10 +85,10 @@ import com.sandos.rider.ui.theme.SandosTheme
 import kotlin.math.roundToInt
 
 /**
- * Interactive real street map backed by CartoDB Dark Matter / Voyager & OpenStreetMap raster tiles
- * via Coil + OkHttp (no Google Maps API key required), with exact Web-Mercator tile projection,
- * OSRM road-following polylines with offline direct-route fallback, safe Chennai coordinate guards,
- * pinch/pan zoom, 1-tap Recenter, and lifecycle cleanup.
+ * Interactive real street map backed by keyless OpenStreetMap raster tiles via Coil + OkHttp
+ * (using an inverted warm-obsidian [ColorFilter.colorMatrix] for Midnight Cockpit mode and natural
+ * daylight tiles for Chennai Noon), with exact Web-Mercator tile projection, OSRM road-following
+ * polylines, safe Chennai coordinate guards, pinch/pan zoom, 1-tap Recenter, and lifecycle cleanup.
  */
 @Composable
 fun SandosStreetMap(
@@ -254,36 +256,39 @@ fun SandosStreetMap(
                 }
             }
 
-            // 2. Real Slippy Web-Mercator Street Tiles (CartoDB Dark Matter / Voyager + OSM fallback)
+            // 2. Real Slippy Web-Mercator Street Tiles (keyless OSM; Midnight Cockpit dark matrix in dark mode)
             if (!inspectionMode && tileLoader != null) {
+                val darkTileFilter = remember {
+                    ColorFilter.colorMatrix(ColorMatrix(MapGeoMath.midnightCockpitColorMatrix()))
+                }
                 val visibleTiles = remember(activeCamera, wPx, hPx) {
                     MapGeoMath.visibleTiles(activeCamera, wPx, hPx)
                 }
                 visibleTiles.forEach { tile ->
-                    var useFallbackOsm by remember(tile.zoom, tile.x, tile.y, c.isDark) {
-                        mutableStateOf(false)
-                    }
                     val tileUrl = MapGeoMath.tileUrl(
                         zoom = tile.zoom,
                         x = tile.x,
                         y = tile.y,
-                        darkMode = c.isDark,
-                        useFallbackOsm = useFallbackOsm,
+                    )
+                    val cacheKey = MapGeoMath.tileCacheKey(
+                        zoom = tile.zoom,
+                        x = tile.x,
+                        y = tile.y,
                     )
                     val tileDp = with(density) { tile.sizePx.toDp() }
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(tileUrl)
+                            .memoryCacheKey(cacheKey)
+                            .diskCacheKey(cacheKey)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .build(),
                         imageLoader = tileLoader,
                         contentDescription = null,
                         contentScale = ContentScale.FillBounds,
-                        alpha = if (c.isDark) 0.94f else 0.96f,
-                        onError = {
-                            if (!useFallbackOsm) useFallbackOsm = true
-                        },
+                        colorFilter = if (c.isDark) darkTileFilter else null,
+                        alpha = if (c.isDark) 0.96f else 1.0f,
                         modifier = Modifier
                             .offset { IntOffset(tile.leftPx.roundToInt(), tile.topPx.roundToInt()) }
                             .size(tileDp),
