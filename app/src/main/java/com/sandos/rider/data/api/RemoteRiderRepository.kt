@@ -38,8 +38,8 @@ class RemoteRiderRepository(
 
     // ------------------------------------------------------------ auth
 
-    override suspend fun requestOtp(phone: String): RiderResult<Unit> =
-        safeCall(Unit) { api.requestOtp(OtpRequest(phone)) }
+    override suspend fun requestOtp(phone: String): RiderResult<OtpRequestResponse> =
+        safeCall(OtpRequestResponse()) { api.requestOtp(OtpRequest(phone)) }
 
     override suspend fun verifyOtp(phone: String, otp: String): RiderResult<LoginResponse> =
         safeCall { api.verifyOtp(OtpVerifyRequest(phone, otp)) }.persistSession()

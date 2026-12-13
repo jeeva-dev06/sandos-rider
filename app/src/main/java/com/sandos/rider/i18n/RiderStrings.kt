@@ -46,6 +46,7 @@ enum class S(val en: String, val ta: String) {
     LOGIN_PHONE("Mobile number", "மொபைல் நம்பர்"),
     LOGIN_SEND_OTP("Send OTP", "OTP அனுப்பு"),
     LOGIN_OTP("Enter 6-digit OTP", "6 இலக்க OTP போடுங்க"),
+    LOGIN_TEST_CODE("Test code", "சோதனைக் குறியீடு"),
     LOGIN_VERIFY("Verify & Start", "சரிபார்த்து ஆரம்பி"),
     LOGIN_STAFF("Staff login", "Staff login"),
     LOGIN_RIDER("Rider OTP", "Rider OTP"),

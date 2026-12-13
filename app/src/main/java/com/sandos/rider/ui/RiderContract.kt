@@ -40,6 +40,7 @@ enum class RiderTab { HOME, ACTIVE, CASH, EARNINGS, PROFILE }
 data class AuthUiState(
     val otpSent: Boolean = false,
     val phone: String = "",
+    val devOtp: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
 )

@@ -207,6 +207,13 @@ fun RiderLoginScreen(
                                     color = c.ember,
                                 )
                             }
+                            state.auth.devOtp?.let {
+                                Text(
+                                    text = "${tr(S.LOGIN_TEST_CODE)}: $it",
+                                    style = SandosTheme.numeric.medium,
+                                    color = c.ember,
+                                )
+                            }
                             LoginInputField(
                                 value = otp,
                                 onChange = { otp = it.filter(Char::isDigit).take(6) },

@@ -16,7 +16,7 @@ interface RiderApi {
     // ------------------------------------------------------------ auth
 
     @POST("api/v1/rider/auth/otp/request")
-    suspend fun requestOtp(@Body body: OtpRequest): Response<Unit>
+    suspend fun requestOtp(@Body body: OtpRequest): Response<OtpRequestResponse>
 
     @POST("api/v1/rider/auth/otp/verify")
     suspend fun verifyOtp(@Body body: OtpVerifyRequest): Response<LoginResponse>

@@ -202,7 +202,7 @@ class RiderViewModel(
             is RiderAction.RequestOtp -> requestOtp(action.phone)
             is RiderAction.VerifyOtp -> login { r -> r.verifyOtp(action.phone, action.otp) }
             is RiderAction.StaffLogin -> login { r -> r.staffLogin(action.staffCode, action.pin) }
-            RiderAction.EditPhone -> _state.update { it.copy(auth = it.auth.copy(otpSent = false, error = null, loading = false)) }
+            RiderAction.EditPhone -> _state.update { it.copy(auth = it.auth.copy(otpSent = false, devOtp = null, error = null, loading = false)) }
             RiderAction.StartDemo -> startDemo()
             RiderAction.Logout -> viewModelScope.launch { logout() }
 
@@ -314,7 +314,7 @@ class RiderViewModel(
         viewModelScope.launch {
             when (val r = repo.requestOtp(phone)) {
                 is RiderResult.Success -> _state.update {
-                    it.copy(auth = it.auth.copy(otpSent = true, phone = phone, loading = false, error = null))
+                    it.copy(auth = it.auth.copy(otpSent = true, phone = phone, devOtp = r.data.devOtp, loading = false, error = null))
                 }
                 is RiderResult.Failure -> _state.update {
                     it.copy(auth = it.auth.copy(loading = false, error = errorText(r.error)))

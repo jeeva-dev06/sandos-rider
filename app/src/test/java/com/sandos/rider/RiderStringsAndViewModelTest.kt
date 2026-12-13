@@ -17,6 +17,7 @@ import com.sandos.rider.data.api.LocationPing
 import com.sandos.rider.data.api.LoginResponse
 import com.sandos.rider.data.api.OrderItem
 import com.sandos.rider.data.api.OrderStatus
+import com.sandos.rider.data.api.OtpRequestResponse
 import com.sandos.rider.data.api.PaymentCollectedMode
 import com.sandos.rider.data.api.PaymentMode
 import com.sandos.rider.data.api.PickupRequest
@@ -24,6 +25,7 @@ import com.sandos.rider.data.api.QuickMessageRequest
 import com.sandos.rider.data.api.RejectReason
 import com.sandos.rider.data.api.RiderEvent
 import com.sandos.rider.data.api.RiderError
+import com.sandos.rider.data.api.RiderJson
 import com.sandos.rider.data.api.RiderOrder
 import com.sandos.rider.data.api.RiderProfile
 import com.sandos.rider.data.api.RiderRepository
@@ -170,6 +172,33 @@ class RiderViewModelTest {
     }
 
     @Test
+    fun testCodeIsShownOnlyWhenTheServerSendsOne() = runTest(testDispatcher) {
+        val vm = newViewModel()
+        fake.devOtp = "042137"
+        vm.dispatch(RiderAction.RequestOtp("9000000001"))
+        runCurrent()
+        assertTrue(vm.state.value.auth.otpSent)
+        assertEquals("042137", vm.state.value.auth.devOtp)
+
+        vm.dispatch(RiderAction.EditPhone)
+        runCurrent()
+        assertNull(vm.state.value.auth.devOtp)
+
+        fake.devOtp = null
+        vm.dispatch(RiderAction.RequestOtp("9000000001"))
+        runCurrent()
+        assertTrue(vm.state.value.auth.otpSent)
+        assertNull(vm.state.value.auth.devOtp)
+    }
+
+    @Test
+    fun otpReplyParsesWithAndWithoutTheTestCode() {
+        fun parse(body: String) = RiderJson.decodeFromString(OtpRequestResponse.serializer(), body).devOtp
+        assertEquals("042137", parse("""{"message":"on its way","expiresInSeconds":300,"devOtp":"042137"}"""))
+        assertNull(parse("""{"message":"on its way","expiresInSeconds":300}"""))
+    }
+
+    @Test
     fun settingsLoadIntoState() = runTest(testDispatcher) {
         val vm = newViewModel()
         runCurrent()
@@ -296,13 +325,14 @@ private class FakeRiderRepository(
     val offers = mutableListOf<DispatchOffer>()
     val dutyCalls = mutableListOf<Pair<Boolean, String>>()
     val delivered = mutableListOf<String>()
+    var devOtp: String? = null
     var failDuty: RiderError? = null
     var failDeliver: RiderError? = null
     private val orders = mutableMapOf<String, RiderOrder>()
 
     private fun <T> ok(value: T): RiderResult<T> = RiderResult.Success(value)
 
-    override suspend fun requestOtp(phone: String) = ok(Unit)
+    override suspend fun requestOtp(phone: String) = ok(OtpRequestResponse(devOtp))
     override suspend fun verifyOtp(phone: String, otp: String) = ok(LoginResponse(AuthTokens("access", "refresh"), rider))
     override suspend fun staffLogin(staffCode: String, pin: String) = ok(LoginResponse(AuthTokens("access", "refresh"), rider))
     override suspend fun profile() = ok(rider)

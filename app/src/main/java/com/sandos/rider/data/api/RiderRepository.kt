@@ -33,7 +33,7 @@ interface RiderRepository {
     /** Hot stream of realtime dispatch / KDS events. Collect while logged in. */
     val events: Flow<RiderEvent>
 
-    suspend fun requestOtp(phone: String): RiderResult<Unit>
+    suspend fun requestOtp(phone: String): RiderResult<OtpRequestResponse>
     suspend fun verifyOtp(phone: String, otp: String): RiderResult<LoginResponse>
     suspend fun staffLogin(staffCode: String, pin: String): RiderResult<LoginResponse>
     suspend fun profile(): RiderResult<RiderProfile>

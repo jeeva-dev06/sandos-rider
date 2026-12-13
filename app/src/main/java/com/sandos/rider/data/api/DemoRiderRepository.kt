@@ -65,9 +65,9 @@ class DemoRiderRepository(
 
     // ------------------------------------------------------------ auth
 
-    override suspend fun requestOtp(phone: String): RiderResult<Unit> {
+    override suspend fun requestOtp(phone: String): RiderResult<OtpRequestResponse> {
         latency()
-        return ok(Unit)
+        return ok(OtpRequestResponse())
     }
 
     override suspend fun verifyOtp(phone: String, otp: String): RiderResult<LoginResponse> {

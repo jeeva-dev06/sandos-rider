@@ -43,6 +43,10 @@ enum class ShiftStatus { OPEN, SETTLEMENT_PENDING, SETTLED }
 @Serializable
 data class OtpRequest(val phone: String)
 
+/** [devOtp] is the code itself, sent only by a server in development mode (no SMS gateway there). */
+@Serializable
+data class OtpRequestResponse(val devOtp: String? = null)
+
 @Serializable
 data class OtpVerifyRequest(val phone: String, val otp: String)
 
