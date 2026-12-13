@@ -8,6 +8,9 @@ import com.sandos.rider.BuildConfig
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.domain.MapDefaults
 import com.sandos.rider.domain.MapGeoMath
+import com.sandos.rider.domain.BackendRoutes
+import com.sandos.rider.data.api.MapsRouteRequest
+import com.sandos.rider.data.api.MapsRouteResponse
 import com.sandos.rider.domain.OsrmPolylineCodec
 import com.sandos.rider.domain.RoadRoute
 import java.io.File
@@ -117,6 +120,13 @@ object OsrmRouteProvider {
     fun fallbackFor(waypoints: List<GeoPoint>): RoadRoute =
         RoadRoute(points = OsrmPolylineCodec.fallbackRoute(waypoints), isRoadSnapped = false)
 
+    /**
+     * sandos-backend `POST /api/v1/maps/route` (set by the app container for the active repository).
+     * Null (or a failing call) falls through to OSRM, then to a direct polyline.
+     */
+    @Volatile
+    var backendRoute: (suspend (MapsRouteRequest) -> MapsRouteResponse?)? = null
+
     suspend fun routeFor(waypoints: List<GeoPoint>): RoadRoute {
         val clean = OsrmPolylineCodec.fallbackRoute(waypoints)
         if (clean.size < 2) return RoadRoute(points = clean, isRoadSnapped = false)
@@ -124,10 +134,17 @@ object OsrmRouteProvider {
         val key = OsrmPolylineCodec.cacheKey(clean)
         synchronized(cache) { cache[key] }?.let { return it }
 
+        val resolved = BackendRoutes.resolve(clean, backendRoute, ::fetchOsrm)
+        if (resolved.isRoadSnapped) {
+            synchronized(cache) { cache[key] = resolved }
+        }
+        return resolved
+    }
+
+    private suspend fun fetchOsrm(clean: List<GeoPoint>): RoadRoute? {
         val coords = clean.joinToString(";") { "${it.lng},${it.lat}" }
         val url = "${OSRM_BASE}$coords?overview=full&geometries=polyline6&alternatives=false"
-
-        val fetched = withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             runCatching {
                 val request = Request.Builder().url(url).get().build()
                 SandosMapTileLoader.client().newCall(request).execute().use { resp ->
@@ -148,11 +165,5 @@ object OsrmRouteProvider {
                 }
             }.getOrNull()
         }
-
-        val resolved = fetched ?: RoadRoute(points = clean, isRoadSnapped = false)
-        if (resolved.isRoadSnapped) {
-            synchronized(cache) { cache[key] = resolved }
-        }
-        return resolved
     }
 }

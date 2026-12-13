@@ -1,6 +1,7 @@
 package com.sandos.rider.data.api
 
 import com.sandos.rider.domain.DeliveryPinHash
+import com.sandos.rider.domain.UpiPayment
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -62,6 +63,8 @@ class DemoRiderRepository(
     private val deliveredOrders = HashMap<String, RiderOrder>()
     private var earnings: Earnings = DemoSeed.earnings(clock())
     private var shift: CashShift = DemoSeed.cashShift(clock())
+    private val doorstepPolls = HashMap<String, Int>()
+    private val razorpayPaid = HashMap<String, String>()
 
     // ------------------------------------------------------------ auth
 
@@ -236,6 +239,9 @@ class DemoRiderRepository(
                 return@withLock fail(422, "Photo proof is not allowed for this order")
             }
             val mode = request.paymentCollectedMode
+            if (orderId in razorpayPaid && mode != PaymentCollectedMode.PREPAID) {
+                return@withLock fail(422, "This order is already paid; do not collect any money")
+            }
             val modeMatches = if (order.isCod) mode != PaymentCollectedMode.PREPAID else mode == PaymentCollectedMode.PREPAID
             if (!modeMatches) return@withLock fail(422, "Payment collection does not match the order")
 
@@ -473,6 +479,82 @@ class DemoRiderRepository(
         return ok(DemoFixturesV11.monthlyStatement(RIDER, label, clock()))
     }
 
+    // ------------------------------------------------------------ v2.1.0 maps & Razorpay doorstep UPI (test mode)
+
+    override suspend fun mapsConfig(): RiderResult<MapsConfig> {
+        latency()
+        return ok(MapsConfig(provider = "osrm"))
+    }
+
+    override suspend fun paymentsConfig(): RiderResult<PaymentsConfig> {
+        latency()
+        return ok(PaymentsConfig(razorpayEnabled = true, keyId = "rzp_test_demo", mode = "test"))
+    }
+
+    /** Demo live Razorpay QR: a dynamic UPI deeplink the app renders locally; it turns PAID on the 3rd poll. */
+    override suspend fun doorstepQr(orderId: String): RiderResult<DoorstepQrResponse> {
+        latency()
+        return mutex.withLock {
+            val order = active[orderId] ?: return@withLock fail(404, "Order not found")
+            if (orderId in razorpayPaid) return@withLock fail(409, "This order is already paid")
+            if (!order.isCod) return@withLock fail(409, "Doorstep UPI is for cash-on-delivery orders")
+            val due = order.effectiveCodAmount
+            doorstepPolls[orderId] = 0
+            ok(
+                DoorstepQrResponse(
+                    qrId = "qr_demo_$orderId",
+                    qrImageUrl = null,
+                    upiUri = UpiPayment.buildUri(
+                        order.branch.upiVpa.ifBlank { "sandos.thoraipakkam@okicici" },
+                        "Sandos Thoraipakkam",
+                        due,
+                        order.orderNumber,
+                    ),
+                    amountPaise = due * 100L,
+                    status = DoorstepQrResponse.STATUS_CREATED,
+                    provider = "razorpay_qr",
+                ),
+            )
+        }
+    }
+
+    override suspend fun razorpayStatus(orderId: String): RiderResult<RazorpayPaymentStatus> {
+        latency()
+        return mutex.withLock {
+            razorpayPaid[orderId]?.let { paymentId ->
+                return@withLock ok(paidStatus(orderId, paymentId))
+            }
+            val order = active[orderId] ?: return@withLock fail(404, "Order not found")
+            val polls = doorstepPolls[orderId]
+                ?: return@withLock ok(RazorpayPaymentStatus(paymentStatus = "UNPAID", amountDuePaise = order.effectiveCodAmount * 100L))
+            val next = polls + 1
+            doorstepPolls[orderId] = next
+            if (next < DEMO_UPI_PAID_AFTER_POLLS) {
+                return@withLock ok(
+                    RazorpayPaymentStatus(
+                        paymentStatus = "UNPAID",
+                        paymentMethod = "COD",
+                        amountDuePaise = order.effectiveCodAmount * 100L,
+                        codAmountDue = order.effectiveCodAmount.toDouble(),
+                    ),
+                )
+            }
+            // Razorpay webhook settled: the backend now reports the order as prepaid.
+            val paymentId = "pay_demo_${orderId.filter { it.isLetterOrDigit() }}"
+            razorpayPaid[orderId] = paymentId
+            active[orderId] = order.copy(paymentMode = PaymentMode.PREPAID, codAmount = 0)
+            ok(paidStatus(orderId, paymentId))
+        }
+    }
+
+    private fun paidStatus(orderId: String, paymentId: String) = RazorpayPaymentStatus(
+        orderId = orderId.filter { it.isDigit() }.toLongOrNull() ?: 0L,
+        paymentStatus = "PAID",
+        isPaidFlag = true,
+        paymentMethod = "ONLINE_UPI",
+        razorpayPaymentId = paymentId,
+    )
+
     private fun gateNotesLocked(buildingKey: String): List<GateNote> =
         gateNoteStore.getOrPut(buildingKey) { DemoFixturesV11.gateNotes(buildingKey, clock()) }
 
@@ -648,6 +730,8 @@ class DemoRiderRepository(
         const val DEMO_PIN = "4829"
         const val DEMO_ACCESS_TOKEN = "demo-access"
         const val DEMO_REFRESH_TOKEN = "demo-refresh"
+        /** Demo Razorpay QR reports PAID on this status poll (≈ 12 s at the 4 s cadence). */
+        const val DEMO_UPI_PAID_AFTER_POLLS = 3
 
         private const val MIN_LATENCY_MS = 250L
         private const val MAX_LATENCY_MS = 600L

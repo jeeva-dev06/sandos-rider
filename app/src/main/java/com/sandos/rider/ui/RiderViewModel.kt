@@ -36,6 +36,7 @@ import com.sandos.rider.data.api.LoginResponse
 import com.sandos.rider.data.api.OrderStatus
 import com.sandos.rider.data.api.PaymentCollectedMode
 import com.sandos.rider.data.api.PaymentMode
+import com.sandos.rider.data.api.PaymentsConfig
 import com.sandos.rider.data.api.PickupRequest
 import com.sandos.rider.data.api.QuickMessageRequest
 import com.sandos.rider.data.api.RejectReason
@@ -58,6 +59,11 @@ import com.sandos.rider.domain.BatchOrderCoordinator
 import com.sandos.rider.domain.BatchResult
 import com.sandos.rider.domain.BatchState
 import com.sandos.rider.domain.CodVaultCalculator
+import com.sandos.rider.domain.DoorstepUpiFlow
+import com.sandos.rider.domain.DoorstepUpiPhase
+import com.sandos.rider.domain.DoorstepUpiState
+import com.sandos.rider.domain.UpiPayment
+import com.sandos.rider.BuildConfig
 import com.sandos.rider.domain.DailyGoalCalculator
 import com.sandos.rider.domain.DeliveryCommand
 import com.sandos.rider.domain.DeliveryContext
@@ -90,6 +96,7 @@ import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -136,6 +143,9 @@ class RiderViewModel(
     private var sessionChecked = false
     private var loggingOut = false
     private var clockTicker: Job? = null
+    private var doorstepPollJob: Job? = null
+    private var doorstepVisible: Boolean = false
+    private var paymentsConfigCache: PaymentsConfig? = null
     private var gateNotesKey: String? = null
 
     init {
@@ -242,14 +252,27 @@ class RiderViewModel(
                     it.copy(showPinSheet = true, deliveryError = null, pinSubmitError = null)
                 } else it
             }
-            RiderAction.DismissPinSheet -> _state.update {
-                it.copy(showPinSheet = false, deliveryError = null, pinSubmitError = null)
+            RiderAction.DismissPinSheet -> {
+                _state.update { it.copy(showPinSheet = false, deliveryError = null, pinSubmitError = null) }
+                syncDoorstepPolling()
             }
             is RiderAction.EnterPin -> applyLocal(DeliveryCommand.EnterPin(action.pin))
             RiderAction.ClearPin -> applyLocal(DeliveryCommand.ClearPin)
             is RiderAction.AttachProofPhoto -> applyLocal(DeliveryCommand.AttachPhoto(action.uri))
-            is RiderAction.SelectPayment -> applyLocal(DeliveryCommand.CollectPayment(action.mode))
+            is RiderAction.SelectPayment -> selectPayment(action.mode)
             RiderAction.CompleteDelivery -> serverStep(DeliveryCommand.Complete, QueuedActionType.DELIVERED)
+            is RiderAction.DoorstepUpiVisible -> {
+                doorstepVisible = action.visible
+                val s = _state.value
+                if (action.visible && s.delivery?.collectedMode == PaymentCollectedMode.COD_UPI &&
+                    s.doorstepUpi?.orderId != s.activeOrder?.id
+                ) {
+                    startDoorstepUpi(force = false)
+                } else {
+                    syncDoorstepPolling()
+                }
+            }
+            RiderAction.RetryDoorstepQr -> startDoorstepUpi(force = true)
             is RiderAction.SendQuickChat -> sendQuickChat(action.chat)
 
             // cash vault
@@ -943,15 +966,20 @@ class RiderViewModel(
             val now = stepAt
             val codDue = DeliveryStateMachine.resolvedCodDue(prevOrder, prevCtx)
             val isCodDue = prevOrder.paymentMode == PaymentMode.COD && codDue > 0
-            val collectedMode = if (isCodDue) {
-                ctx.collectedMode?.takeIf { it == PaymentCollectedMode.COD_CASH || it == PaymentCollectedMode.COD_UPI }
-                    ?: PaymentCollectedMode.COD_CASH
-            } else {
-                PaymentCollectedMode.PREPAID
-            }
-            val collectedAmount = if (isCodDue) codDue else 0
+            // Razorpay-paid doorstep UPI is PREPAID / 0 (backend refuses COD_UPI as "already paid");
+            // otherwise the rider's cash / manual-UPI choice for the exact COD due.
+            val completion = DoorstepUpiFlow.completion(
+                state = s.doorstepUpi,
+                orderId = prevOrder.id,
+                codDue = codDue,
+                isCodOrder = isCodDue,
+                selected = ctx.collectedMode,
+            )
+            val collectedMode = completion.mode
+            val collectedAmount = completion.collectedAmount
+            val collectsCod = collectedMode != PaymentCollectedMode.PREPAID
             val resolvedOrderForFinish = optimistic.copy(
-                paymentMode = if (isCodDue) PaymentMode.COD else PaymentMode.PREPAID,
+                paymentMode = if (collectsCod) PaymentMode.COD else PaymentMode.PREPAID,
                 codAmount = collectedAmount,
             )
             val pin = ctx.enteredPin?.takeIf { ctx.pinVerified }
@@ -1048,7 +1076,8 @@ class RiderViewModel(
                     else -> {
                         val isDeliverFailure = type == QueuedActionType.DELIVERED && result.error != RiderError.Unauthorized
                         val serverMsg = if (isDeliverFailure) errorText(result.error) else null
-                        val isPinFailure = isDeliverFailure && (
+                        val alreadyPaid = serverMsg?.contains("already paid", ignoreCase = true) == true
+                        val isPinFailure = isDeliverFailure && !alreadyPaid && (
                             (result.error is RiderError.Http && result.error.code in setOf(400, 422, 429)) ||
                                 result.error is RiderError.Rejected
                             )
@@ -1075,10 +1104,147 @@ class RiderViewModel(
                         }
                         updateTracking()
                         if (!isDeliverFailure) handleFailure(result.error)
+                        // Customer paid the doorstep QR after the rider chose cash/UPI: re-check and settle as PREPAID.
+                        if (alreadyPaid) checkDoorstepPaidOnce(prevOrder.id)
                     }
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------ v2.1.0 Razorpay doorstep UPI
+
+    private fun selectPayment(mode: PaymentCollectedMode) {
+        applyLocal(DeliveryCommand.CollectPayment(mode))
+        if (mode == PaymentCollectedMode.COD_UPI && _state.value.delivery?.collectedMode == PaymentCollectedMode.COD_UPI) {
+            startDoorstepUpi(force = false)
+        } else {
+            // Cash collected: stop polling straight away (the QR stays cached if the rider flips back).
+            syncDoorstepPolling()
+        }
+    }
+
+    private fun localUpiUri(order: RiderOrder, codDue: Int): String? = runCatching {
+        UpiPayment.buildUri(
+            order.branch.upiVpa.ifBlank { BuildConfig.SANDOS_UPI_VPA },
+            BuildConfig.SANDOS_UPI_NAME,
+            codDue,
+            order.orderNumber,
+        )
+    }.getOrNull()
+
+    /** Fetches (or reuses) the doorstep QR for the active COD order, then starts status polling for a live QR. */
+    private fun startDoorstepUpi(force: Boolean) {
+        val s = _state.value
+        val order = s.activeOrder ?: return
+        val ctx = s.delivery ?: return
+        val codDue = DeliveryStateMachine.resolvedCodDue(order, ctx)
+        if (order.paymentMode != PaymentMode.COD || codDue <= 0) return
+        val existing = s.doorstepUpi?.takeIf { it.orderId == order.id }
+        if (existing != null && (existing.isPaid || !force)) {
+            syncDoorstepPolling()
+            return
+        }
+        val requestRepo = repo
+        _state.update {
+            it.copy(doorstepUpi = DoorstepUpiFlow.loading(order.id, codDue, paymentsConfigCache?.isTestMode == true))
+        }
+        viewModelScope.launch {
+            val config = paymentsConfigCache
+                ?: (requestRepo.paymentsConfig() as? RiderResult.Success)?.data?.also { paymentsConfigCache = it }
+            val testMode = config?.isTestMode == true
+            val localUri = localUpiUri(order, codDue)
+            val qr = requestRepo.doorstepQr(order.id)
+            var next: DoorstepUpiState = when (qr) {
+                is RiderResult.Success -> DoorstepUpiFlow.fromQrResponse(order.id, codDue, qr.data, localUri, testMode)
+                is RiderResult.Failure -> DoorstepUpiFlow.localFallback(order.id, codDue, localUri, testMode)
+            }
+            val refused = qr is RiderResult.Failure && (qr.error as? RiderError.Http)?.code == 409
+            if (refused) {
+                // 409 (e.g. "This order is already paid"): one status check so a paid order is never collected twice.
+                val status = requestRepo.razorpayStatus(order.id)
+                if (status is RiderResult.Success && status.data.isPaid) {
+                    next = DoorstepUpiFlow.onStatus(next.copy(phase = DoorstepUpiPhase.LIVE_QR), status.data)
+                }
+            }
+            if (_state.value.activeOrder?.id != order.id) return@launch
+            _state.update { it.copy(doorstepUpi = next) }
+            if (next.isPaid) settleDoorstepPaid(next) else syncDoorstepPolling()
+        }
+    }
+
+    /**
+     * Polls `GET /payments/razorpay/status/{id}` every 4 s while a live QR is on screen and the rider is on UPI.
+     * Stops when the sheet closes, the app goes to the background, the rider switches to cash or the order ends.
+     */
+    private fun syncDoorstepPolling() {
+        if (!shouldPollDoorstep()) {
+            doorstepPollJob?.cancel()
+            doorstepPollJob = null
+            return
+        }
+        if (doorstepPollJob?.isActive == true) return
+        doorstepPollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(DoorstepUpiFlow.POLL_INTERVAL_MS)
+                if (!shouldPollDoorstep()) break
+                val current = _state.value.doorstepUpi ?: break
+                val r = repo.razorpayStatus(current.orderId)
+                if (r !is RiderResult.Success) continue // transient: try again next tick
+                val latest = _state.value.doorstepUpi?.takeIf { it.orderId == current.orderId } ?: break
+                val next = DoorstepUpiFlow.onStatus(latest, r.data)
+                _state.update { if (it.doorstepUpi?.orderId == next.orderId) it.copy(doorstepUpi = next) else it }
+                if (next.isPaid) {
+                    settleDoorstepPaid(next)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun shouldPollDoorstep(): Boolean {
+        val s = _state.value
+        return DoorstepUpiFlow.shouldPoll(
+            state = s.doorstepUpi,
+            orderId = s.activeOrder?.id,
+            visible = doorstepVisible && s.showPinSheet,
+            selected = s.delivery?.collectedMode,
+        )
+    }
+
+    /** One status check after the backend refused a COD completion as "already paid". */
+    private fun checkDoorstepPaidOnce(orderId: String) {
+        viewModelScope.launch {
+            val r = repo.razorpayStatus(orderId)
+            if (r is RiderResult.Success && r.data.isPaid && _state.value.activeOrder?.id == orderId) {
+                val s = _state.value
+                val order = s.activeOrder ?: return@launch
+                val base = s.doorstepUpi?.takeIf { it.orderId == orderId }
+                    ?: DoorstepUpiFlow.loading(orderId, order.effectiveCodAmount, paymentsConfigCache?.isTestMode == true)
+                val paid = DoorstepUpiFlow.onStatus(base.copy(phase = DoorstepUpiPhase.LIVE_QR), r.data)
+                settleDoorstepPaid(paid)
+            }
+        }
+    }
+
+    /** Razorpay confirmed payment: the order is now prepaid, so completion is submitted as PREPAID / 0. */
+    private fun settleDoorstepPaid(paid: DoorstepUpiState) {
+        doorstepPollJob?.cancel()
+        doorstepPollJob = null
+        var settledNow = false
+        _state.update { s ->
+            val order = s.activeOrder?.takeIf { it.id == paid.orderId } ?: return@update s
+            settledNow = true
+            val settled = DoorstepUpiFlow.settledOrder(order)
+            val b = s.batch
+            val base = if (b != null && b.slot(order.id) != null) {
+                s.withBatch(BatchOrderCoordinator.updateOrder(b, settled))
+            } else {
+                s.copy(activeOrder = settled, delivery = s.delivery?.let { DeliveryStateMachine.syncOrderPayment(it, settled) })
+            }
+            base.copy(doorstepUpi = paid, deliveryError = null, pinSubmitError = null)
+        }
+        if (settledNow) toast(S.UPI_PAYMENT_RECEIVED)
     }
 
     /** Books the completed trip locally (COD vault + earnings) and returns the rider to the idle state. */
@@ -1137,8 +1303,10 @@ class RiderViewModel(
                 showPinSheet = false,
                 actionBusy = false,
                 unreachable = null,
+                doorstepUpi = s.doorstepUpi?.takeUnless { it.orderId == order.id },
             )
         }
+        syncDoorstepPolling()
         speak(VoiceCue.DELIVERED, order.payout + waitPay)
         updateTracking()
         loadGateNotes()

@@ -13,11 +13,12 @@ import com.sandos.rider.data.api.DemoRiderRepository
 import com.sandos.rider.data.api.DemoScenario
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.RemoteRiderRepository
-import com.sandos.rider.data.api.RiderRepository
 import com.sandos.rider.data.api.RiderError
+import com.sandos.rider.data.api.RiderRepository
 import com.sandos.rider.data.api.RiderResult
 import com.sandos.rider.data.auth.EncryptedTokenStore
 import com.sandos.rider.data.auth.TokenStore
+import com.sandos.rider.data.map.OsrmRouteProvider
 import com.sandos.rider.data.net.AndroidConnectivityObserver
 import com.sandos.rider.data.net.ConnectivityObserver
 import com.sandos.rider.data.offline.OfflineActionQueue
@@ -95,6 +96,13 @@ class AppContainer(context: Context) {
         .distinctUntilChanged()
         .map { repositoryFor(it) }
         .stateIn(appScope, SharingStarted.Eagerly, repositoryFor(BackendKey.of(initialSettings)))
+
+    init {
+        // Map polylines: sandos-backend's cached Google Routes proxy first (OSRM / direct when it cannot answer).
+        OsrmRouteProvider.backendRoute = { request ->
+            (repository.value.mapsRoute(request) as? RiderResult.Success)?.data
+        }
+    }
 
     /** Monthly statement PDFs, shared through the non-exported statements FileProvider (cache/statements/ only). */
     val statementExporter: StatementExporter by lazy { MonthlyEarningsPdfGenerator(appContext) }

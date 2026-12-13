@@ -571,6 +571,7 @@ fun ActiveDeliveryScreen(
             serverError = state.pinSubmitError,
             errorSeq = state.pinErrorSeq,
             actionBusy = state.actionBusy,
+            doorstepUpi = state.doorstepUpi,
             onAction = onAction,
             onDismiss = { onAction(RiderAction.DismissPinSheet) },
         )

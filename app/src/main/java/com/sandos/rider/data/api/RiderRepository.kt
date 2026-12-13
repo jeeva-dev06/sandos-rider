@@ -25,6 +25,11 @@ import kotlinx.coroutines.flow.Flow
  *  POST /api/v1/rider/heading-home                      GET  /api/v1/rider/kitchen-pulse
  *  GET  /api/v1/rider/statements/monthly?month=YYYY-MM
  *
+ * v2.1.0:
+ *  GET  /api/v1/maps/config                 POST /api/v1/maps/route
+ *  GET  /api/v1/payments/config             POST /api/v1/payments/razorpay/doorstep-qr
+ *  GET  /api/v1/payments/razorpay/status/{order_id}
+ *
  * v1.1 members have default bodies (reported as unsupported) so older implementations keep compiling.
  */
 interface RiderRepository {
@@ -76,6 +81,14 @@ interface RiderRepository {
     suspend fun setHeadingHome(request: HeadingHomeRequest): RiderResult<Unit> = unsupported()
     suspend fun kitchenPulse(): RiderResult<KitchenReturnPulse> = unsupported()
     suspend fun monthlyStatement(month: String): RiderResult<MonthlyStatement> = unsupported()
+
+    // ---------------------------------------------------------------- v2.1.0
+
+    suspend fun mapsConfig(): RiderResult<MapsConfig> = unsupported()
+    suspend fun mapsRoute(request: MapsRouteRequest): RiderResult<MapsRouteResponse> = unsupported()
+    suspend fun paymentsConfig(): RiderResult<PaymentsConfig> = unsupported()
+    suspend fun doorstepQr(orderId: String): RiderResult<DoorstepQrResponse> = unsupported()
+    suspend fun razorpayStatus(orderId: String): RiderResult<RazorpayPaymentStatus> = unsupported()
 }
 
 private fun unsupported(): RiderResult<Nothing> =

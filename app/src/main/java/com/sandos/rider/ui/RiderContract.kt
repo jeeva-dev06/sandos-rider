@@ -21,6 +21,7 @@ import com.sandos.rider.data.api.RiderOrder
 import com.sandos.rider.data.api.RiderProfile
 import com.sandos.rider.domain.BatchState
 import com.sandos.rider.domain.DeliveryContext
+import com.sandos.rider.domain.DoorstepUpiState
 import com.sandos.rider.domain.NetProfit
 import com.sandos.rider.domain.RelayState
 import com.sandos.rider.domain.UnreachableState
@@ -84,6 +85,8 @@ data class RiderUiState(
     /** Increments on each PIN rejection so shake and haptic feedback re-fire every attempt. */
     val pinErrorSeq: Int = 0,
     val showPinSheet: Boolean = false,
+    /** v2.1.0: Razorpay doorstep UPI QR for the active COD order (null until the rider picks UPI). */
+    val doorstepUpi: DoorstepUpiState? = null,
     val actionBusy: Boolean = false,
     /** Set briefly after a delivery completes (payout earned) for the success moment. */
     val lastDeliveredPayout: Int? = null,
@@ -171,6 +174,10 @@ sealed interface RiderAction {
     data class AttachProofPhoto(val uri: String) : RiderAction
     data class SelectPayment(val mode: PaymentCollectedMode) : RiderAction
     data object CompleteDelivery : RiderAction
+    /** v2.1.0: the PIN sheet is on screen (true) or closed / app backgrounded (false); gates status polling. */
+    data class DoorstepUpiVisible(val visible: Boolean) : RiderAction
+    /** v2.1.0: ask the backend for a fresh doorstep QR (after a failure or an expired QR). */
+    data object RetryDoorstepQr : RiderAction
     data class SendQuickChat(val chat: QuickChat) : RiderAction
 
     // cash vault

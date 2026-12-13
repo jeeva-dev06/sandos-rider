@@ -413,6 +413,16 @@ enum class S(val en: String, val ta: String) {
     PROFILE_FLEET_SECTION("Fleet & Support", "Fleet & உதவி"),
     PIN_ENTERED_COUNT("4 digits entered", "4 இலக்கம் போட்டாச்சு"),
     MAP_RECENTER("Recenter", "மையப்படுத்து"),
+
+    // v2.1.0 Razorpay doorstep UPI
+    UPI_PAYMENT_RECEIVED("✓ UPI Payment Received", "✓ UPI பணம் வந்தாச்சு"),
+    UPI_PAID_PREPAID_NOTE("Paid online %s — complete as prepaid, collect no cash", "Online-ல %s கட்டியாச்சு — கேஷ் வாங்க வேண்டாம்"),
+    UPI_MANUAL_CHECK("Manual UPI check required", "UPI-ஐ நீங்களே சரிபாருங்க"),
+    UPI_MANUAL_HINT("See %s paid to Sandos on the customer's UPI app, then complete", "Customer UPI app-ல Sandos-க்கு %s போனதை பார்த்து முடிங்க"),
+    UPI_WAITING_PAYMENT("Waiting for payment · checks every 4 s", "பணத்துக்காக காத்திருக்கோம் · 4 வினாடிக்கு ஒருமுறை"),
+    UPI_LOADING_QR("Getting UPI QR…", "UPI QR எடுக்கிறோம்…"),
+    UPI_RETRY_QR("Retry QR", "மறுபடி QR"),
+    UPI_TEST_MODE("Test Mode", "Test Mode"),
     ;
 }
 

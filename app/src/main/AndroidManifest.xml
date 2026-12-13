@@ -52,6 +52,12 @@
         android:theme="@style/Theme.SandosRider"
         tools:targetApi="35">
 
+        <!-- Injected at build time from local.properties / env (never committed). -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${GOOGLE_MAPS_API_KEY}" />
+
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

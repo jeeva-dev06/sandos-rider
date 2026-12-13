@@ -1,9 +1,24 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Google Maps key: read from the (gitignored) root local.properties or the environment.
+// Never commit a key; when blank the app falls back to the keyless OpenStreetMap renderer.
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
+}
+fun secretValue(vararg names: String): String = names.firstNotNullOfOrNull { name ->
+    (localProps.getProperty(name) ?: System.getenv(name))?.trim()?.takeIf { it.isNotEmpty() }
+} ?: ""
+val googleMapsApiKey: String = secretValue("GOOGLE_MAPS_API_KEY", "MAPS_API_KEY")
+    .replace("\"", "")
+    .replace("\\", "")
 
 val releaseApiUrl: String = (project.findProperty("sandos.releaseApiUrl") as String?)
     ?: "https://api.sandos.in"
@@ -16,8 +31,8 @@ android {
         applicationId = "com.sandos.rider"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.0.5"
+        versionCode = 9
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -25,6 +40,8 @@ android {
         buildConfigField("String", "DEFAULT_API_URL", "\"http://192.168.1.6:8000\"")
         buildConfigField("String", "SANDOS_UPI_VPA", "\"sandos.thoraipakkam@okicici\"")
         buildConfigField("String", "SANDOS_UPI_NAME", "\"Sandos Thoraipakkam\"")
+        buildConfigField("String", "GOOGLE_MAPS_API_KEY", "\"$googleMapsApiKey\"")
+        manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = googleMapsApiKey
     }
 
     buildTypes {
@@ -97,6 +114,8 @@ dependencies {
     implementation(libs.coil.compose)
 
     implementation(libs.play.services.location)
+    implementation(libs.play.services.maps)
+    implementation(libs.maps.compose)
     implementation(libs.zxing.core)
 
     testImplementation(libs.junit)

@@ -118,4 +118,21 @@ interface RiderApi {
 
     @GET("api/v1/rider/statements/monthly")
     suspend fun monthlyStatement(@Query("month") month: String): Response<MonthlyStatement>
+
+    // ------------------------------------------------------------ v2.1.0 maps & doorstep UPI
+
+    @GET("api/v1/maps/config")
+    suspend fun mapsConfig(): Response<MapsConfig>
+
+    @POST("api/v1/maps/route")
+    suspend fun mapsRoute(@Body body: MapsRouteRequest): Response<MapsRouteResponse>
+
+    @GET("api/v1/payments/config")
+    suspend fun paymentsConfig(): Response<PaymentsConfig>
+
+    @POST("api/v1/payments/razorpay/doorstep-qr")
+    suspend fun doorstepQr(@Body body: DoorstepQrRequest): Response<DoorstepQrResponse>
+
+    @GET("api/v1/payments/razorpay/status/{orderId}")
+    suspend fun razorpayStatus(@Path("orderId") orderId: Long): Response<RazorpayPaymentStatus>
 }

@@ -43,8 +43,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,12 +69,18 @@ import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryError
 import com.sandos.rider.domain.DeliveryStateMachine
 import com.sandos.rider.domain.UpiPayment
+import com.sandos.rider.domain.DoorstepUpiState
+import com.sandos.rider.ui.components.DoorstepUpiPanel
+import com.sandos.rider.ui.components.UpiPaidBanner
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sandos.rider.domain.toStringKey
 import com.sandos.rider.i18n.S
 import com.sandos.rider.i18n.bi
 import com.sandos.rider.i18n.tr
 import com.sandos.rider.ui.RiderAction
-import com.sandos.rider.ui.components.QrCodeImage
 import com.sandos.rider.ui.components.RiderHapticEvent
 import com.sandos.rider.ui.components.RiderHaptics
 import com.sandos.rider.ui.theme.SandosTheme
@@ -98,6 +104,7 @@ fun PinDeliverySheet(
     serverError: String? = null,
     errorSeq: Int = 0,
     actionBusy: Boolean = false,
+    doorstepUpi: DoorstepUpiState? = null,
     onAction: (RiderAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -118,6 +125,24 @@ fun PinDeliverySheet(
     val showCodSection = codDue > 0 &&
         order.paymentMode == PaymentMode.COD &&
         delivery.paymentMode == PaymentMode.COD
+    val orderDoorstepUpi = doorstepUpi?.takeIf { it.orderId == order.id }
+
+    // Lifecycle-aware doorstep UPI polling: only while this sheet is on screen and the app is started.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, order.id) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> onAction(RiderAction.DoorstepUpiVisible(true))
+                Lifecycle.Event.ON_STOP -> onAction(RiderAction.DoorstepUpiVisible(false))
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            onAction(RiderAction.DoorstepUpiVisible(false))
+        }
+    }
 
     LaunchedEffect(errorSeq) {
         if (errorSeq > 0 && hasPinError) {
@@ -309,7 +334,15 @@ fun PinDeliverySheet(
                 }
 
                 if (showCodSection) {
-                    PaymentSection(order = order, codDue = codDue, selected = delivery.collectedMode, onAction = onAction)
+                    PaymentSection(
+                        order = order,
+                        codDue = codDue,
+                        selected = delivery.collectedMode,
+                        doorstepUpi = orderDoorstepUpi,
+                        onAction = onAction,
+                    )
+                } else if (orderDoorstepUpi?.isPaid == true) {
+                    UpiPaidBanner(orderDoorstepUpi.amountPaise)
                 }
             }
 
@@ -392,6 +425,7 @@ private fun PaymentSection(
     order: RiderOrder,
     codDue: Int,
     selected: PaymentCollectedMode?,
+    doorstepUpi: DoorstepUpiState?,
     onAction: (RiderAction) -> Unit,
 ) {
     val c = SandosTheme.colors
@@ -420,15 +454,10 @@ private fun PaymentSection(
         when (selected) {
             PaymentCollectedMode.COD_UPI -> {
                 val vpa = order.branch.upiVpa.ifBlank { BuildConfig.SANDOS_UPI_VPA }
-                QrCodeImage(
-                    content = UpiPayment.buildUri(vpa, BuildConfig.SANDOS_UPI_NAME, codDue, order.orderNumber),
-                    size = 160.dp,
-                )
-                Text(
-                    tr(S.PAY_SCAN_TO_PAY, Format.rupees(codDue)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.textSecondary,
-                    textAlign = TextAlign.Center,
+                DoorstepUpiPanel(
+                    state = doorstepUpi,
+                    fallbackQrContent = UpiPayment.buildUri(vpa, BuildConfig.SANDOS_UPI_NAME, codDue, order.orderNumber),
+                    onRetry = { onAction(RiderAction.RetryDoorstepQr) },
                 )
             }
             PaymentCollectedMode.COD_CASH -> {

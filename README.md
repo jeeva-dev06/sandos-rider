@@ -1,4 +1,4 @@
-# Sandos Rider v1.1
+# Sandos Rider v2.1.0
 
 Native Android delivery-partner app for Sandos (`com.sandos.rider`), written in Kotlin with Jetpack Compose and Material 3.
 It is built for riders on the road: glove-friendly swipe controls, a bilingual `EN | த` UI, offline-safe delivery steps, and a COD cash vault.
@@ -29,6 +29,27 @@ The debug APK is written to `app\build\outputs\apk\debug\app-debug.apk`. Install
 ```powershell
 adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
+
+### Google Maps key (optional)
+
+The app draws native Google Maps when a Maps SDK for Android key is supplied at build time. Without a key it falls back to the built-in keyless OpenStreetMap renderer, so a key is never required to build or test.
+
+Add the key to the git-ignored root `local.properties` (or set it as an environment variable). `GOOGLE_MAPS_API_KEY` is read first, then `MAPS_API_KEY`:
+
+```properties
+GOOGLE_MAPS_API_KEY=your-android-restricted-key
+```
+
+The build injects it into the manifest (`com.google.android.geo.API_KEY`) and `BuildConfig.GOOGLE_MAPS_API_KEY`. Never commit a key. Restrict it in Google Cloud Console to the `com.sandos.rider` / `com.sandos.rider.debug` package names and your signing SHA-1.
+
+## What's new in v2.1.0
+
+| Feature | What the rider gets |
+|---|---|
+| Native Google Maps | Home, Active Delivery and the incoming-offer card use `maps-compose` with the Midnight Cockpit (dark) or Chennai Noon (light) style. The map shows the store Ember hub, customer drop pins, the live rider puck, auto-fit bounds and a 1-tap Recenter. The 136 dp offer map is lite mode with every gesture off. Without a key, the keyless OpenStreetMap renderer is used. |
+| Backend road routes | Route polylines come from sandos-backend `POST /api/v1/maps/route`, the cached Google Routes proxy (Google polyline, precision 1e5). They fall back to OSRM, then to a direct dashed line when offline. `0,0`, NaN and out-of-range points are never sent; the map falls back to Thoraipakkam (12.9416, 80.2362). |
+| Razorpay doorstep UPI | Choosing **Doorstep UPI** on a COD order fetches a dynamic Razorpay QR: a hosted image via Coil, or a QR drawn locally from `upi_uri`. The sheet shows the exact ₹ amount and a Test Mode pill in Razorpay test mode. The app polls the payment status every 4 s while the sheet is visible. On `PAID` it shows **✓ UPI Payment Received**, turns the order prepaid, and completes it as `PREPAID` with `collected_amount = 0`; the backend refuses `COD_UPI` for paid orders. |
+| Branch UPI fallback | When the backend offers only the branch UPI (`branch_upi` / `MANUAL_CONFIRM`), or cannot be reached, the app shows the QR with **Manual UPI check required**. The rider confirms the payment as `COD_UPI`, or switches to Cash, without waiting for a webhook. Cash can be selected at any time, and doing so stops polling. |
 
 ## What's new in v1.1 (rider-first)
 
@@ -123,6 +144,18 @@ All JSON is snake_case. Money is whole rupees and timestamps are epoch milliseco
 | GET | `/api/v1/rider/statements/monthly?month=YYYY-MM` | **v4.4** Monthly earnings & attendance statement |
 | WS | `/ws/rider?token=<access>` | Events with a `type` field: `offer`, `offer_withdrawn`, `kitchen_status` (`PREPARING`/`PACKING`/`READY`), `order_updated`, `order_cancelled` |
 
+### v2.1.0 maps & doorstep UPI routes
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/v1/maps/config` | `{provider: google\|osrm, places_enabled, traffic_mode, daily_cap_reached}` |
+| POST | `/api/v1/maps/route` | `{origin: {lat, lng}, destination: {lat, lng}}` → `{encoded_polyline (precision 1e5), distance_meters, duration_seconds, eta_minutes, provider: google\|osrm\|haversine, cached}` |
+| GET | `/api/v1/payments/config` | `{razorpay_enabled, key_id, mode: test\|live}` (public key id only) |
+| POST | `/api/v1/payments/razorpay/doorstep-qr` | `{order_id: int}` → `{qr_id, qr_image_url, upi_uri, amount_paise, status: CREATED\|MANUAL_CONFIRM\|UNAVAILABLE, provider: razorpay_qr\|razorpay_payment_link\|branch_upi\|none}` |
+| GET | `/api/v1/payments/razorpay/status/{order_id}` | `{payment_status, is_paid, payment_method, amount_due_paise, cod_amount_due, razorpay_payment_id, refund_due}` |
+
+**Completion rule:** after a Razorpay doorstep payment settles, the backend treats the order as prepaid. The app then sends `payment_collected_mode = PREPAID` with `collected_amount = 0`. Manual branch-UPI and cash collections send `COD_UPI` / `COD_CASH` with the exact whole-rupee due. If the backend answers "already paid" to a cash completion, the app checks Razorpay again, settles the order as prepaid and keeps the PIN, so one more tap completes it.
+
 **v4.4 additive fields:** orders may carry `arrived_at_kitchen_at`, `batch_id`, `bag_color`, `building_key` and `payout_breakdown`; offers may carry `payout_breakdown` and a `batch` of slots; earnings add `km_ridden_today/week`, `online_minutes_today/week` and `today_wait_pay`; deliver accepts `wait_pay`. Older backends that omit them still work.
 
 **Idempotency:** `client_event_id` on pickup, arrived, deliver and the unreachable audit must be treated as an idempotency key. If a request repeats an already-applied event, the backend should return `2xx` or `409`. The offline queue replays these events after the rider regains signal.
@@ -179,7 +212,7 @@ app/src/main/java/com/sandos/rider/
 .\gradlew.bat testDebugUnitTest
 ```
 
-166 JVM unit tests cover corridor batching, wait-pay, relay handover, the unreachable protocol, change and net-profit math, shift controls, voice-cue text, statement PDF content, an end-to-end v1.1 corridor demo loop, the state machine, the COD vault math, the adaptive location policy, the offline queue (persistence, ordering, idempotent retry), EN/Tamil string parity, and view-model duty, dispatch and earnings transitions.
+204 JVM unit tests cover backend route decoding (precision 5) with the OSRM and direct fallbacks, safe coordinate guarding, Razorpay doorstep UPI (QR fetch, local fallback URI, live `PAID` → `PREPAID` completion, the branch-UPI manual path, polling that stops on cash or when the sheet closes), corridor batching, wait-pay, relay handover, the unreachable protocol, change and net-profit math, shift controls, voice-cue text, statement PDF content, an end-to-end v1.1 corridor demo loop, the state machine, the COD vault math, the adaptive location policy, the offline queue (persistence, ordering, idempotent retry), EN/Tamil string parity, and view-model duty, dispatch and earnings transitions.
 
 ## Licences
 

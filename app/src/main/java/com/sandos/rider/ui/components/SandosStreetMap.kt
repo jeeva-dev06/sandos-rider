@@ -1,49 +1,31 @@
 package com.sandos.rider.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material.icons.rounded.TwoWheeler
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -59,18 +41,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
-import com.sandos.rider.data.api.BagColorTag
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.PickupChance
 import com.sandos.rider.data.map.OsrmRouteProvider
@@ -79,16 +58,15 @@ import com.sandos.rider.domain.MapCamera
 import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.OsrmPolylineCodec
 import com.sandos.rider.domain.RoadRoute
-import com.sandos.rider.i18n.S
-import com.sandos.rider.i18n.tr
 import com.sandos.rider.ui.theme.SandosTheme
 import kotlin.math.roundToInt
 
 /**
- * Interactive real street map backed by keyless OpenStreetMap raster tiles via Coil + OkHttp
+ * Rider street map. With a Google Maps key injected at build time it renders native Google Maps
+ * ([SandosGoogleMap], Midnight Cockpit / Chennai Noon styles); otherwise the interactive map is backed by keyless OpenStreetMap raster tiles via Coil + OkHttp
  * (using an inverted warm-obsidian [ColorFilter.colorMatrix] for Midnight Cockpit mode and natural
  * daylight tiles for Chennai Noon), with exact Web-Mercator tile projection, OSRM road-following
- * polylines, safe Chennai coordinate guards, pinch/pan zoom, 1-tap Recenter, and lifecycle cleanup.
+ * polylines (backend Google Routes proxy first), safe Chennai coordinate guards, pinch/pan zoom, 1-tap Recenter, and lifecycle cleanup.
  */
 @Composable
 fun SandosStreetMap(
@@ -199,6 +177,26 @@ fun SandosStreetMap(
         }
     }
 
+    // Native Google Maps when a key was injected at build time; keyless OSM tiles otherwise.
+    if (!inspectionMode && GoogleMapsSupport.isEnabled) {
+        SandosGoogleMap(
+            modifier = modifier,
+            online = online,
+            kitchen = safeKitchen,
+            rider = safeRider,
+            stops = safeStops,
+            boundPoints = boundPoints,
+            route = roadRoute,
+            compactCorridor = compactCorridor,
+            interactive = interactive,
+            dimWhenOffline = dimWhenOffline,
+            recenterAlignment = recenterAlignment,
+            recenterPadding = recenterPadding,
+            onRecenter = onRecenter,
+        )
+        return
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .background(c.mapCanvas)
@@ -305,14 +303,7 @@ fun SandosStreetMap(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val polyPoints = roadRoute.points
                 if (polyPoints.size >= 2) {
-                    val focusedColor = safeStops.firstOrNull { it.first.isFocused }?.first?.let { stop ->
-                        when {
-                            stop.isDelivered -> c.emerald
-                            stop.bagColor == BagColorTag.TEAL -> c.bagTeal
-                            stop.bagColor == BagColorTag.ORANGE -> c.bagOrange
-                            else -> c.ember
-                        }
-                    } ?: c.ember
+                    val focusedColor = routeColor(safeStops.map { it.first }, c)
 
                     val routePath = Path()
                     polyPoints.forEachIndexed { idx, pt ->
@@ -391,31 +382,12 @@ fun SandosStreetMap(
                 viewportHeightPx = hPx,
                 size = if (compactCorridor) 26.dp else 30.dp,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(c.ember)
-                        .border(2.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Storefront,
-                        contentDescription = "Sandos Pickup",
-                        tint = Color.White,
-                        modifier = Modifier.size(if (compactCorridor) 14.dp else 16.dp),
-                    )
-                }
+                KitchenPinBadge(size = if (compactCorridor) 26.dp else 30.dp, compact = compactCorridor)
             }
 
             // Customer Dropoff Markers (Emerald / Bag Identity Color)
             safeStops.forEachIndexed { idx, (stop, stopPt) ->
-                val pinBg = when {
-                    stop.isDelivered -> c.emerald
-                    stop.bagColor == BagColorTag.TEAL -> c.bagTeal
-                    stop.bagColor == BagColorTag.ORANGE -> c.bagOrange
-                    else -> c.emerald
-                }
+                val pinBg = stopPinColor(stop, c)
                 val pinSize = if (compactCorridor) 24.dp else 28.dp
                 ProjectedPin(
                     point = stopPt,
@@ -424,30 +396,13 @@ fun SandosStreetMap(
                     viewportHeightPx = hPx,
                     size = pinSize,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(pinBg)
-                            .border(2.dp, Color.White, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (safeStops.size > 1) {
-                            Text(
-                                text = "${idx + 1}",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Home,
-                                contentDescription = stop.area,
-                                tint = Color.White,
-                                modifier = Modifier.size(if (compactCorridor) 13.dp else 15.dp),
-                            )
-                        }
-                    }
+                    StopPinBadge(
+                        size = pinSize,
+                        fill = pinBg,
+                        number = if (safeStops.size > 1) idx + 1 else null,
+                        area = stop.area,
+                        compact = compactCorridor,
+                    )
                 }
             }
 
@@ -460,67 +415,22 @@ fun SandosStreetMap(
                     viewportHeightPx = hPx,
                     size = 32.dp,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(c.card)
-                            .border(2.5.dp, if (online) c.ember else c.textMuted, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TwoWheeler,
-                            contentDescription = "Rider",
-                            tint = if (online) c.ember else c.textMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    RiderPinBadge(online = online)
                 }
             }
 
             // 5. Always-accessible 1-Tap Recenter control (expands with label after manual pan/zoom)
             if (interactive) {
-                Surface(
+                MapRecenterPill(
+                    expanded = userCamera != null,
                     onClick = {
                         userCamera = null
                         onRecenter?.invoke()
                     },
-                    shape = RiderPillShape,
-                    color = c.card.copy(alpha = 0.95f),
-                    border = BorderStroke(1.dp, if (userCamera != null) c.ember.copy(alpha = 0.65f) else c.hairline),
-                    shadowElevation = 4.dp,
                     modifier = Modifier
                         .align(recenterAlignment)
                         .padding(recenterPadding),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (userCamera != null) 11.dp else 9.dp,
-                            vertical = 8.dp,
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = tr(S.MAP_RECENTER),
-                            tint = c.ember,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        AnimatedVisibility(
-                            visible = userCamera != null,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                        ) {
-                            Text(
-                                text = tr(S.MAP_RECENTER),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = c.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
+                )
             }
         }
     }

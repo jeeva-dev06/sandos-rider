@@ -139,6 +139,29 @@ class RemoteRiderRepository(
     override suspend fun monthlyStatement(month: String): RiderResult<MonthlyStatement> =
         safeCall { api.monthlyStatement(month) }
 
+    // ------------------------------------------------------------ v2.1.0 maps & doorstep UPI
+
+    override suspend fun mapsConfig(): RiderResult<MapsConfig> =
+        safeCall { api.mapsConfig() }
+
+    override suspend fun mapsRoute(request: MapsRouteRequest): RiderResult<MapsRouteResponse> =
+        safeCall { api.mapsRoute(request) }
+
+    override suspend fun paymentsConfig(): RiderResult<PaymentsConfig> =
+        safeCall { api.paymentsConfig() }
+
+    override suspend fun doorstepQr(orderId: String): RiderResult<DoorstepQrResponse> {
+        val id = backendOrderIdOrNull(orderId)
+            ?: return RiderResult.Failure(RiderError.Http(422, "Order id is not a backend order"))
+        return safeCall { api.doorstepQr(DoorstepQrRequest(id)) }
+    }
+
+    override suspend fun razorpayStatus(orderId: String): RiderResult<RazorpayPaymentStatus> {
+        val id = backendOrderIdOrNull(orderId)
+            ?: return RiderResult.Failure(RiderError.Http(422, "Order id is not a backend order"))
+        return safeCall { api.razorpayStatus(id) }
+    }
+
     /** Stops the realtime socket and drops idle connections, e.g. when the app switches to another repository. */
     fun close() {
         repositoryScope.cancel()
