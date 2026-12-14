@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>$(DEVELOPMENT_LANGUAGE)</string>
+    <key>CFBundleDisplayName</key>
+    <string>Sandos Rider</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Sandos Rider</string>
+    <key>CFBundlePackageType</key>
+    <string>$(PRODUCT_BUNDLE_TYPE)</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$(MARKETING_VERSION)</string>
+    <key>CFBundleVersion</key>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>GOOGLE_MAPS_API_KEY</key>
+    <string>$(GOOGLE_MAPS_API_KEY)</string>
+    <key>SANDOS_DEFAULT_API_URL</key>
+    <string>$(SANDOS_DEFAULT_API_URL)</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Sandos Rider uses your location to route pickups, track delivery progress, and share live arrival ETAs.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>Allow background location so delivery routes and customer ETA updates stay accurate while navigating in Google Maps or Apple Maps.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Sandos Rider uses the camera to capture gate proof-of-delivery photos when requested.</string>
+    <key>LSApplicationQueriesSchemes</key>
+    <array>
+        <string>comgooglemaps</string>
+        <string>tel</string>
+        <string>tez</string>
+        <string>phonepe</string>
+        <string>paytmmp</string>
+    </array>
+    <key>UIAppFonts</key>
+    <array>
+        <string>plus_jakarta_sans_regular.ttf</string>
+        <string>plus_jakarta_sans_medium.ttf</string>
+        <string>plus_jakarta_sans_semibold.ttf</string>
+        <string>plus_jakarta_sans_bold.ttf</string>
+        <string>plus_jakarta_sans_extrabold.ttf</string>
+    </array>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+    </array>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
+</dict>
+</plist>
