@@ -1,0 +1,63 @@
+name: SandosRider Mobile CI
+
+on:
+  push:
+    branches: [ main, feat/kmp-ios ]
+  pull_request:
+    branches: [ main, feat/kmp-ios ]
+
+jobs:
+  android:
+    name: Android Build, Tests & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests, lint, and debug APK build
+        run: |
+          ./gradlew :shared:compileCommonMainKotlinMetadata testDebugUnitTest lintDebug assembleDebug --no-daemon -Djava.net.preferIPv4Stack=true
+
+  ios:
+    name: iOS KMP Framework & Xcode Simulator Build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install XcodeGen
+        run: |
+          which xcodegen || brew install xcodegen
+
+      - name: Link shared KMP iOS Simulator framework
+        run: |
+          ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --no-daemon -Djava.net.preferIPv4Stack=true
+
+      - name: Generate Xcode project and build iOS Simulator target
+        working-directory: iosApp
+        run: |
+          cp -n Config.xcconfig.example Config.xcconfig || cp Config.xcconfig.example Config.xcconfig
+          xcodegen generate
+          xcodebuild \
+            -project SandosRider.xcodeproj \
+            -scheme SandosRider \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build

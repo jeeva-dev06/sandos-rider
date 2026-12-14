@@ -4,9 +4,14 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
+import com.sandos.rider.AndroidPlatform
 import com.sandos.rider.BuildConfig
+import com.sandos.rider.PlatformConfig
 import com.sandos.rider.audio.RiderVoiceAnnouncer
 import com.sandos.rider.audio.VoiceAnnouncer
 import com.sandos.rider.data.api.DemoRiderRepository
@@ -31,10 +36,12 @@ import com.sandos.rider.data.prefs.AppSettings
 import com.sandos.rider.data.prefs.DataStoreSettingsRepository
 import com.sandos.rider.data.prefs.SettingsRepository
 import com.sandos.rider.domain.MapGeoMath
+import com.sandos.rider.domain.MapsEngineKind
 import com.sandos.rider.location.RiderLocationService
 import com.sandos.rider.location.TrackingController
 import com.sandos.rider.pdf.MonthlyEarningsPdfGenerator
 import com.sandos.rider.pdf.StatementExporter
+import com.sandos.rider.ui.RiderViewModel
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -56,12 +63,25 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Manual dependency graph for the whole process. Created once in [com.sandos.rider.SandosRiderApp.onCreate]
- * and reached from the activity, the view-model factory and [RiderLocationService].
+ * Manual dependency graph for the Android host. Initialises [AndroidPlatform] and [PlatformConfig]
+ * once in [com.sandos.rider.SandosRiderApp.onCreate], connecting Android services to `:shared`.
  */
 class AppContainer(context: Context) {
 
     private val appContext: Context = context.applicationContext
+
+    init {
+        AndroidPlatform.init(appContext)
+        PlatformConfig.configure(
+            versionName = BuildConfig.VERSION_NAME,
+            defaultApiUrl = BuildConfig.DEFAULT_API_URL,
+            sandosUpiVpa = BuildConfig.SANDOS_UPI_VPA,
+            sandosUpiName = BuildConfig.SANDOS_UPI_NAME,
+            debugBuild = BuildConfig.DEBUG,
+            googleMapsApiKey = BuildConfig.GOOGLE_MAPS_API_KEY,
+            fallbackEngine = MapsEngineKind.OPEN_STREET_MAP,
+        )
+    }
 
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -77,20 +97,17 @@ class AppContainer(context: Context) {
     val sessionExpired: SharedFlow<Unit> = _sessionExpired.asSharedFlow()
 
     private val demoRepository: DemoRiderRepository by lazy {
-        // The stakeholder demo opens with the v1.1 two-order corridor batch.
         DemoRiderRepository(appScope, scenario = DemoScenario.CORRIDOR_BATCH)
     }
 
     private var remoteRepository: Pair<String, RemoteRiderRepository>? = null
 
-    /** Read once at startup so a persisted demo session restores against the right backend. */
     private val initialSettings: AppSettings = try {
         runBlocking { settings.settings.first() }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         AppSettings()
     }
 
-    /** Demo sandbox when `settings.demoMode`, otherwise the remote API at `serverUrl` (or the build default). */
     val repository: StateFlow<RiderRepository> = settings.settings
         .map { BackendKey.of(it) }
         .distinctUntilChanged()
@@ -98,21 +115,16 @@ class AppContainer(context: Context) {
         .stateIn(appScope, SharingStarted.Eagerly, repositoryFor(BackendKey.of(initialSettings)))
 
     init {
-        // Map polylines: sandos-backend's cached Google Routes proxy first (OSRM / direct when it cannot answer).
         OsrmRouteProvider.backendRoute = { request ->
             (repository.value.mapsRoute(request) as? RiderResult.Success)?.data
         }
     }
 
-    /** Monthly statement PDFs, shared through the non-exported statements FileProvider (cache/statements/ only). */
     val statementExporter: StatementExporter by lazy { MonthlyEarningsPdfGenerator(appContext) }
 
-    /** One TextToSpeech-backed announcer per view-model; released in onCleared. */
     fun newVoiceAnnouncer(): VoiceAnnouncer = RiderVoiceAnnouncer(appContext)
 
     private val _liveLocation = MutableStateFlow<GeoPoint?>(null)
-
-    /** Latest validated GPS fix from fused location or background tracking service. */
     val liveLocation: StateFlow<GeoPoint?> = _liveLocation.asStateFlow()
 
     fun publishLocation(point: GeoPoint?) {
@@ -126,8 +138,8 @@ class AppContainer(context: Context) {
     val tracking: TrackingController = TrackingController { mode, activeOrderId ->
         try {
             RiderLocationService.apply(appContext, mode, activeOrderId)
-        } catch (e: RuntimeException) {
-            // Foreground-service start can be refused by the OS (e.g. from background); tracking resumes on next change.
+        } catch (_: RuntimeException) {
+            // Foreground-service start can be refused from background; tracking resumes on next change.
         }
     }
 
@@ -156,7 +168,23 @@ class AppContainer(context: Context) {
 
     fun currentRepository(): RiderRepository = repository.value
 
-    /** Last fused location fix, or null without location permission, without a fix, or on error. */
+    fun viewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            RiderViewModel(
+                settings = settings,
+                repositories = repository,
+                tokenStore = tokenStore,
+                offlineQueue = offlineQueue,
+                connectivity = connectivity.isOnline,
+                tracking = tracking,
+                locationProvider = { lastKnownLocation() },
+                voice = newVoiceAnnouncer(),
+                statementExporter = statementExporter,
+                locationUpdates = liveLocation,
+            )
+        }
+    }
+
     suspend fun lastKnownLocation(): GeoPoint? {
         val fine = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
@@ -171,7 +199,7 @@ class AppContainer(context: Context) {
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }

@@ -16,7 +16,7 @@ import com.sandos.rider.ui.RiderViewModel
 class MainActivity : ComponentActivity() {
 
     private val container by lazy { (application as SandosRiderApp).container }
-    private val viewModel: RiderViewModel by viewModels { RiderViewModel.factory(container) }
+    private val viewModel: RiderViewModel by viewModels { container.viewModelFactory() }
     private var shortcutTarget by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {

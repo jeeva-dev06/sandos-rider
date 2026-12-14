@@ -1,0 +1,58 @@
+name: SandosRider
+options:
+  bundleIdPrefix: com.sandos.rider
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+
+packages:
+  GoogleMaps:
+    url: https://github.com/googlemaps/ios-maps-sdk
+    from: "10.0.0"
+
+configs:
+  Debug: debug
+  Release: release
+
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+
+targets:
+  SandosRider:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: SandosRider
+    dependencies:
+      - package: GoogleMaps
+        product: GoogleMaps
+      - framework: ../shared/build/bin/iosSimulatorArm64/debugFramework/SandosRiderShared.framework
+        embed: false
+      - sdk: CoreLocation.framework
+      - sdk: MapKit.framework
+      - sdk: Security.framework
+      - sdk: CoreImage.framework
+      - sdk: AVFoundation.framework
+      - sdk: SystemConfiguration.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sandos.rider
+        MARKETING_VERSION: "2.2.0"
+        CURRENT_PROJECT_VERSION: "10"
+        INFOPLIST_FILE: SandosRider/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "5.0"
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGNING_ALLOWED: "NO"
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/../shared/build/bin/iosSimulatorArm64/debugFramework"
+          - "$(PROJECT_DIR)/../shared/build/bin/iosArm64/debugFramework"
+          - "$(PROJECT_DIR)/../shared/build/bin/iosArm64/releaseFramework"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
+        GOOGLE_MAPS_API_KEY: ""
+        SANDOS_DEFAULT_API_URL: "https:/$()/sandos-backend.onrender.com"
