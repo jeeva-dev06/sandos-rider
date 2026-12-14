@@ -21,7 +21,7 @@ val googleMapsApiKey: String = secretValue("GOOGLE_MAPS_API_KEY", "MAPS_API_KEY"
     .replace("\\", "")
 
 val releaseApiUrl: String = (project.findProperty("sandos.releaseApiUrl") as String?)
-    ?: "https://api.sandos.in"
+    ?: "https://sandos-backend.onrender.com"
 
 android {
     namespace = "com.sandos.rider"
@@ -51,6 +51,8 @@ android {
             buildConfigField("String", "DEFAULT_API_URL", "\"http://192.168.1.6:8000\"")
         }
         release {
+            // No upload key yet: signed with the debug key so the APK installs on test phones.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
