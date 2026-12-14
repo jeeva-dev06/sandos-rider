@@ -51,13 +51,19 @@ jobs:
 
       - name: Generate Xcode project and build iOS Simulator target
         working-directory: iosApp
+        env:
+          # CI has no Maps key: skip the Google Maps SDK package; the shared module falls back to Apple MapKit.
+          SANDOS_ENABLE_GOOGLE_MAPS: "NO"
         run: |
           cp -n Config.xcconfig.example Config.xcconfig || cp Config.xcconfig.example Config.xcconfig
           xcodegen generate
           xcodebuild \
             -project SandosRider.xcodeproj \
             -scheme SandosRider \
+            -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             build

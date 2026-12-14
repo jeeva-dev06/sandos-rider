@@ -1,4 +1,6 @@
+#if canImport(GoogleMaps)
 import GoogleMaps
+#endif
 import SandosRiderShared
 import SwiftUI
 
@@ -7,10 +9,16 @@ struct SandosRiderApp: App {
 
     init() {
         let key = Self.googleMapsApiKey()
+        #if canImport(GoogleMaps)
+        // Google Maps SDK is linked only when the project is generated with SANDOS_ENABLE_GOOGLE_MAPS=YES.
         if !key.isEmpty {
             GMSServices.provideAPIKey(key)
             IosMapRegistry.shared.googleMapFactory = IosGoogleMapFactory()
         }
+        #else
+        // Without the Google Maps SDK the shared module renders with Apple MapKit.
+        _ = key
+        #endif
     }
 
     var body: some Scene {

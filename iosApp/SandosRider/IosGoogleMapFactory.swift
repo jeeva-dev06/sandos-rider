@@ -1,10 +1,11 @@
+#if canImport(GoogleMaps)
 import CoreLocation
 import GoogleMaps
 import SandosRiderShared
 import UIKit
 
 /// Native `GMSMapView` renderer used on iOS whenever `GOOGLE_MAPS_API_KEY` is provided in `Config.xcconfig`.
-final class IosGoogleMapFactory: IosMapViewFactory {
+final class IosGoogleMapFactory: NSObject, IosMapViewFactory {
 
     private let emberColor = UIColor(red: 1.0, green: 0.341, blue: 0.133, alpha: 1.0)
     private let emeraldColor = UIColor(red: 0.133, green: 0.773, blue: 0.369, alpha: 1.0)
@@ -144,3 +145,4 @@ final class IosGoogleMapFactory: IosMapViewFactory {
         }
     }
 }
+#endif
