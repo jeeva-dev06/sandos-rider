@@ -8,6 +8,7 @@ import com.sandos.rider.data.api.DeliverRequest
 import com.sandos.rider.data.api.PaymentCollectedMode
 import com.sandos.rider.data.api.PickupRequest
 import com.sandos.rider.data.api.RiderError
+import com.sandos.rider.data.api.RiderRepository
 import com.sandos.rider.data.api.RiderResult
 import com.sandos.rider.data.api.UnreachableAudit
 import kotlinx.coroutines.CancellationException
@@ -248,3 +249,21 @@ fun RiderResult<*>.toFlushOutcome(): FlushOutcome = when (this) {
         is RiderError.Rejected -> FlushOutcome.Dropped(e.message)
     }
 }
+
+/**
+ * Replays one queued lifecycle action against [repo] with its original client_event_id (the backend dedupes on
+ * it, so a replay of an action the server already applied is harmless). Shared by the Android and iOS containers.
+ */
+suspend fun replayQueuedAction(repo: RiderRepository, action: QueuedAction): FlushOutcome = when (action.type) {
+    QueuedActionType.PICKED_UP -> repo.pickup(action.orderId, action.toPickupRequest())
+    QueuedActionType.ARRIVED -> repo.arrived(action.orderId, action.toArrivedRequest())
+    QueuedActionType.DELIVERED -> repo.deliver(action.orderId, action.toDeliverRequest())
+    QueuedActionType.UNREACHABLE_CLOSED -> {
+        val audit = action.unreachableAudit
+        if (audit == null) {
+            RiderResult.Failure(RiderError.Rejected("Missing unreachable audit"))
+        } else {
+            repo.closeUnreachable(action.orderId, audit)
+        }
+    }
+}.toFlushOutcome()

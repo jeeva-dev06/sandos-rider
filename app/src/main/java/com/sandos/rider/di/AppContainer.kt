@@ -18,7 +18,6 @@ import com.sandos.rider.data.api.DemoRiderRepository
 import com.sandos.rider.data.api.DemoScenario
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.RemoteRiderRepository
-import com.sandos.rider.data.api.RiderError
 import com.sandos.rider.data.api.RiderRepository
 import com.sandos.rider.data.api.RiderResult
 import com.sandos.rider.data.auth.EncryptedTokenStore
@@ -27,11 +26,7 @@ import com.sandos.rider.data.map.OsrmRouteProvider
 import com.sandos.rider.data.net.AndroidConnectivityObserver
 import com.sandos.rider.data.net.ConnectivityObserver
 import com.sandos.rider.data.offline.OfflineActionQueue
-import com.sandos.rider.data.offline.QueuedActionType
-import com.sandos.rider.data.offline.toArrivedRequest
-import com.sandos.rider.data.offline.toDeliverRequest
-import com.sandos.rider.data.offline.toFlushOutcome
-import com.sandos.rider.data.offline.toPickupRequest
+import com.sandos.rider.data.offline.replayQueuedAction
 import com.sandos.rider.data.prefs.AppSettings
 import com.sandos.rider.data.prefs.DataStoreSettingsRepository
 import com.sandos.rider.data.prefs.SettingsRepository
@@ -149,20 +144,7 @@ class AppContainer(context: Context) {
 
     init {
         offlineQueue.startAutoFlush(appScope, connectivity.isOnline) { action ->
-            val repo = currentRepository()
-            when (action.type) {
-                QueuedActionType.PICKED_UP -> repo.pickup(action.orderId, action.toPickupRequest())
-                QueuedActionType.ARRIVED -> repo.arrived(action.orderId, action.toArrivedRequest())
-                QueuedActionType.DELIVERED -> repo.deliver(action.orderId, action.toDeliverRequest())
-                QueuedActionType.UNREACHABLE_CLOSED -> {
-                    val audit = action.unreachableAudit
-                    if (audit == null) {
-                        RiderResult.Failure(RiderError.Rejected("Missing unreachable audit"))
-                    } else {
-                        repo.closeUnreachable(action.orderId, audit)
-                    }
-                }
-            }.toFlushOutcome()
+            replayQueuedAction(currentRepository(), action)
         }
     }
 

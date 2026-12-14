@@ -37,6 +37,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -125,6 +132,22 @@ fun SlideToConfirmBar(
 
     BoxWithConstraints(
         modifier = modifier
+            .testTag(RiderTestTags.SLIDE_BAR)
+            .semantics(mergeDescendants = false) {
+                contentDescription = label
+                if (enabled) {
+                    // Screen readers cannot drag: the same confirmation as a full slide.
+                    customActions = listOf(
+                        CustomAccessibilityAction(label) {
+                            if (slide.busy) return@CustomAccessibilityAction false
+                            currentOnConfirmed()
+                            true
+                        },
+                    )
+                } else {
+                    disabled()
+                }
+            }
             .fillMaxWidth()
             .height(TrackHeight)
             .graphicsLayer { alpha = if (enabled) 1f else 0.55f }
@@ -169,6 +192,7 @@ fun SlideToConfirmBar(
                 color = if (enabled) colors.textPrimary else colors.textMuted,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 

@@ -1,5 +1,6 @@
 package com.sandos.rider.data.api
 
+import com.sandos.rider.domain.OrderKind
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -176,8 +177,23 @@ data class RiderOrder(
     /** Stable building identifier used to look up verified Gate Notes. */
     @SerialName("building_key") val buildingKey: String? = null,
     @SerialName("payout_breakdown") val payoutBreakdown: PayoutBreakdown? = null,
+    // ---- v2.2.2 (backend v4.6.1 kitchen scheduling; optional: the rider view may omit them)
+    /** STANDARD / SCHEDULED / BULK when the server sends it (snake or camel case). */
+    @SerialName("order_type") val orderTypeSnake: String? = null,
+    @SerialName("orderType") val orderTypeCamel: String? = null,
+    /** Customer / catering note for the whole order (e.g. "Bulk catering · 40 guests · Lunch"). */
+    @SerialName("delivery_instructions") val deliveryInstructions: String? = null,
 ) {
     val itemCount: Int get() = items.sumOf { it.qty }
+
+    /** STANDARD, SCHEDULED (a booked slot or a `#P-` pre-order token) or BULK. */
+    val orderKind: OrderKind get() = OrderKind.of(this)
+
+    /** "#S-0042" / "#P-0042": the backend strips the "#" and the app adds exactly one back. */
+    val displayToken: String get() = OrderKind.displayToken(orderNumber)
+
+    /** The booked slot for a scheduled / bulk order (epoch ms), else null. */
+    val scheduledSlotMs: Long? get() = promisedBy.takeIf { orderKind != OrderKind.STANDARD && it > 0 }
     val isCod: Boolean get() = paymentMode == PaymentMode.COD
 
     /**
@@ -398,6 +414,13 @@ sealed interface RiderEvent {
 
     @Serializable @SerialName("order_cancelled")
     data class OrderCancelled(@SerialName("order_id") val orderId: String, val reason: String = "") : RiderEvent
+
+    /**
+     * Local marker, never sent by the server: `/ws/rider` came back after a drop. Frames sent while it was down
+     * (order_updated, order_cancelled) are not replayed, so the app re-reads its active orders and offers.
+     */
+    @Serializable @SerialName("_socket_resynced")
+    data object Resynced : RiderEvent
 }
 
 // ---------------------------------------------------------------- result wrapper

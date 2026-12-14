@@ -18,13 +18,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storefront
@@ -73,6 +74,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -81,9 +84,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -131,6 +138,10 @@ import com.sandos.rider.ui.components.GateNoteCard
 import com.sandos.rider.ui.components.GateNotesSheet
 import com.sandos.rider.ui.components.IntelligencePill
 import com.sandos.rider.ui.components.ManagerEscalationSheet
+import com.sandos.rider.ui.components.OrderKindBadge
+import com.sandos.rider.ui.components.OrderNoteLine
+import com.sandos.rider.ui.components.OrderTokenText
+import com.sandos.rider.ui.components.RiderTestTags
 import com.sandos.rider.ui.components.QrCodeImage
 import com.sandos.rider.ui.components.RiderHapticEvent
 import com.sandos.rider.ui.components.RiderHaptics
@@ -149,6 +160,21 @@ import com.sandos.rider.ui.theme.SandosTheme
 import com.sandos.rider.util.Format
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+
+/** Share of the screen the stage cockpit sheet covers when there is room. */
+private const val SHEET_FRACTION = 0.66f
+
+/** The sheet never shrinks below this share, however tall the floating top controls get. */
+private const val MIN_SHEET_FRACTION = 0.5f
+
+/** Free map kept between the floating top controls (HUD, simulator bar) and the map controls below them. */
+private val MAP_TOP_CLEARANCE: Dp = 24.dp
+
+/** How far the map runs under the sheet's rounded top edge. */
+private val SHEET_TUCK: Dp = 24.dp
+
+/** Clearance between the sheet's top edge and the floating map controls (Recenter, Navigate). */
+private val MAP_CONTROL_GAP: Dp = 12.dp
 
 private fun stepIndex(status: OrderStatus): Int = when (status) {
     OrderStatus.ASSIGNED, OrderStatus.AT_KITCHEN -> 0
@@ -329,7 +355,7 @@ fun ActiveDeliveryScreen(
             listOf(
                 TacticalStopMarker(
                     id = order.id,
-                    label = order.orderNumber,
+                    label = order.displayToken,
                     area = order.drop.area,
                     lat = order.drop.lat,
                     lng = order.drop.lng,
@@ -340,12 +366,23 @@ fun ActiveDeliveryScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(c.canvas)) {
-        // Top 37% Live Interactive Street Map
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(c.canvas)) {
+        // The cockpit sheet covers the bottom 66%; the map runs SHEET_TUCK under its rounded top edge and every
+        // floating map control sits MAP_CONTROL_GAP above that edge, whatever the screen height. On short screens
+        // with tall top controls (status bar, 1.3x font, rain / glove mode, simulator bar) the sheet gives up just
+        // enough height for Navigate / Recenter to stay clear of them.
+        val density = LocalDensity.current
+        var topControlsHeight by remember { mutableStateOf(0.dp) }
+        var navigateHeight by remember { mutableStateOf(44.dp) }
+        val roomForMap = maxHeight - topControlsHeight - MAP_TOP_CLEARANCE - navigateHeight - MAP_CONTROL_GAP
+        val sheetHeight = roomForMap.coerceIn(maxHeight * MIN_SHEET_FRACTION, maxHeight * SHEET_FRACTION)
+        val mapHeight = maxHeight - sheetHeight + SHEET_TUCK
+        val controlsBottom = SHEET_TUCK + MAP_CONTROL_GAP
+        // Live interactive street map
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.37f)
+                .height(mapHeight)
                 .align(Alignment.TopCenter),
         ) {
             SandosStreetMap(
@@ -360,7 +397,7 @@ fun ActiveDeliveryScreen(
                 showRadarOnRider = false,
                 interactive = true,
                 recenterAlignment = Alignment.BottomStart,
-                recenterPadding = PaddingValues(start = 14.dp, bottom = 26.dp),
+                recenterPadding = PaddingValues(start = 14.dp, bottom = controlsBottom),
                 onRecenter = { onAction(RiderAction.RefreshLocation) },
                 onActiveRouteChanged = { activeLegRoute = it },
                 liveTracking = true,
@@ -376,17 +413,25 @@ fun ActiveDeliveryScreen(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, c.canvas))),
             )
 
-            // Floating Top Bar: Live Distance/ETA Pill + Safety & Help Shield
-            Row(
+            // Floating top controls: the HUD row, then (when enabled) the simulator bar right under it, so the two
+            // can never overlap at any font scale; both start below the status bar.
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { topControlsHeight = with(density) { it.height.toDp() } }
                     .statusBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     modifier = Modifier
+                        .weight(1f, fill = false)
+                        .testTag(RiderTestTags.HUD_PILL)
                         .softShadow(4.dp, RiderPillShape)
                         .clip(RiderPillShape)
                         .background(c.card.copy(alpha = 0.94f))
@@ -405,11 +450,17 @@ fun ActiveDeliveryScreen(
                         text = "${Format.distance(distKm)} · ~$etaMins min",
                         style = SandosTheme.numeric.small,
                         color = c.textPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
+                Spacer(Modifier.width(10.dp))
+
                 Box(
                     modifier = Modifier
+                        .testTag(RiderTestTags.SOS_SHIELD)
                         .size(42.dp)
                         .softShadow(4.dp, CircleShape)
                         .clip(CircleShape)
@@ -427,7 +478,7 @@ fun ActiveDeliveryScreen(
                 }
             }
 
-            // Dev Route Simulator bar: below the HUD pill, clear of the SOS shield, Recenter and Navigate.
+            // Dev Route Simulator bar: right below the HUD row, clear of the SOS shield, Recenter and Navigate.
             if (state.devRouteSimulator && (simLeg != null || simOwnsLeg)) {
                 DevSimulatorBar(
                     sim = sim,
@@ -435,11 +486,9 @@ fun ActiveDeliveryScreen(
                     onPlayPause = { onAction(RiderAction.SimulatorPlayPause) },
                     onSpeed = { onAction(RiderAction.SimulatorCycleSpeed) },
                     onReset = { onAction(RiderAction.SimulatorReset) },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .statusBarsPadding()
-                        .padding(start = 14.dp, top = 62.dp),
+                    modifier = Modifier.testTag(RiderTestTags.SIM_BAR),
                 )
+            }
             }
 
             // Floating 1-Tap Navigate FAB
@@ -450,7 +499,9 @@ fun ActiveDeliveryScreen(
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 26.dp),
+                    .padding(end = 14.dp, bottom = controlsBottom)
+                    .onSizeChanged { navigateHeight = with(density) { it.height.toDp() } }
+                    .testTag(RiderTestTags.NAVIGATE),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -463,6 +514,8 @@ fun ActiveDeliveryScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = c.onEmber,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -472,8 +525,9 @@ fun ActiveDeliveryScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.66f)
-                .align(Alignment.BottomCenter),
+                .height(sheetHeight)
+                .align(Alignment.BottomCenter)
+                .testTag(RiderTestTags.SHEET),
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
             color = c.canvas,
             border = BorderStroke(1.dp, c.hairline),
@@ -485,9 +539,17 @@ fun ActiveDeliveryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(c.card)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .testTag(RiderTestTags.SHEET_HANDLE)
+                            .size(width = 36.dp, height = 4.dp)
+                            .clip(RiderPillShape)
+                            .background(c.hairline),
+                    )
                     CompactStepperBar(activeIndex = stepIndex(status), orderNumber = order.orderNumber)
                     if (batch != null && batch.isBatched) {
                         CompactBatchSwitcherBar(
@@ -551,6 +613,7 @@ fun ActiveDeliveryScreen(
                 // Sticky Bottom Stage Action Dock
                 Box(
                     modifier = Modifier
+                        .testTag(RiderTestTags.ACTION_DOCK)
                         .fillMaxWidth()
                         .background(c.card)
                         .border(BorderStroke(1.dp, c.hairline))
@@ -688,8 +751,8 @@ private fun CompactStepperBar(activeIndex: Int, orderNumber: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = orderNumber,
+        OrderTokenText(
+            orderNumber = orderNumber,
             style = SandosTheme.numeric.micro,
             color = c.ember,
             modifier = Modifier
@@ -821,6 +884,8 @@ private fun StageHeadingToKitchen(order: RiderOrder) {
             }
             KdsStatusPill(order)
         }
+        OrderKindBadge(order)
+        OrderNoteLine(order)
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -828,11 +893,12 @@ private fun StageHeadingToKitchen(order: RiderOrder) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${order.items.sumOf { it.qty }} items · ${order.customer.name}",
+                text = "${tr(S.ORDER_ITEMS, order.itemCount)} · ${order.customer.name}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = c.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             IntelligencePill(
                 text = Format.rupees(order.payout),
@@ -861,9 +927,18 @@ private fun StageAtCounterVerification(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(tr(S.ACTIVE_AT_COUNTER), style = MaterialTheme.typography.titleMedium, color = c.textSecondary)
+        Text(
+            tr(S.ACTIVE_AT_COUNTER),
+            style = MaterialTheme.typography.titleMedium,
+            color = c.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(Modifier.width(8.dp))
         KdsStatusPill(order)
     }
+    OrderKindBadge(order)
 
     if (waitPay != null && !waitPay.stopped) {
         val active = waitPay.amount > 0
@@ -1334,12 +1409,15 @@ private fun DevSimulatorBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        // The badge gives way first: the three controls always keep their full labels.
         Text(
             text = tr(S.SIM_BADGE),
             style = MaterialTheme.typography.labelSmall,
             color = c.amber,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 4.dp, end = 2.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).padding(start = 4.dp, end = 2.dp),
         )
         SimChip(
             text = when {
@@ -1352,7 +1430,19 @@ private fun DevSimulatorBar(
             onClick = onPlayPause,
         )
         SimChip(text = sim.speed.label, filled = false, onClick = onSpeed)
-        SimChip(text = tr(S.SIM_RESET), filled = false, onClick = onReset)
+        // Reset is an icon chip ("↺"): language-independent and narrow, with the full label for screen readers.
+        val resetLabel = tr(S.SIM_RESET)
+        Box(
+            modifier = Modifier
+                .clip(RiderPillShape)
+                .background(c.cardSunken)
+                .clickable(onClickLabel = resetLabel, onClick = onReset)
+                .semantics { contentDescription = resetLabel }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -1365,6 +1455,7 @@ private fun SimChip(text: String, filled: Boolean, onClick: () -> Unit) {
         fontWeight = FontWeight.Bold,
         color = if (filled) c.onEmber else c.textPrimary,
         maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .clip(RiderPillShape)
             .background(if (filled) c.ember else c.cardSunken)

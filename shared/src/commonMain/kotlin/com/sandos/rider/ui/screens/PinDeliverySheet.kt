@@ -272,6 +272,9 @@ fun PinDeliverySheet(
                 Keypad(
                     digitsEnabled = !actionBusy && !backendVerified && (pin.length < PIN_LENGTH || hasPinError),
                     controlsEnabled = !actionBusy && !backendVerified,
+                    // Delete is greyed out while there is nothing to delete, instead of a silent dead key.
+                    backspaceEnabled = !actionBusy && !backendVerified &&
+                        (pin.isNotEmpty() || hasPinError || delivery.enteredPin != null),
                     onDigit = ::onDigit,
                     onClear = ::onClear,
                     onBackspace = ::onBackspace,
@@ -477,6 +480,7 @@ private fun PaySegment(label: String, selected: Boolean, modifier: Modifier, onC
 private fun Keypad(
     digitsEnabled: Boolean,
     controlsEnabled: Boolean,
+    backspaceEnabled: Boolean,
     onDigit: (String) -> Unit,
     onClear: () -> Unit,
     onBackspace: () -> Unit,
@@ -499,7 +503,7 @@ private fun Keypad(
             KeyCap(Modifier.weight(1f), digitsEnabled, onClick = { onDigit("0") }) { color ->
                 Text("0", style = SandosTheme.numeric.large, color = color)
             }
-            KeyCap(Modifier.weight(1f), controlsEnabled, onClick = onBackspace) { color ->
+            KeyCap(Modifier.weight(1f), backspaceEnabled, onClick = onBackspace) { color ->
                 Icon(Icons.AutoMirrored.Rounded.Backspace, bi("Delete", "நீக்கு"), tint = color, modifier = Modifier.size(24.dp))
             }
         }

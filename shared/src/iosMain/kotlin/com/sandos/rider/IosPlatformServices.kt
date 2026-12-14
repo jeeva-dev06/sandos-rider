@@ -11,7 +11,6 @@ import com.sandos.rider.data.api.DemoScenario
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.MonthlyStatement
 import com.sandos.rider.data.api.RemoteRiderRepository
-import com.sandos.rider.data.api.RiderError
 import com.sandos.rider.data.api.RiderJson
 import com.sandos.rider.data.api.RiderProfile
 import com.sandos.rider.data.api.RiderRepository
@@ -20,11 +19,7 @@ import com.sandos.rider.data.auth.TokenStore
 import com.sandos.rider.data.map.OsrmRouteProvider
 import com.sandos.rider.data.net.ConnectivityObserver
 import com.sandos.rider.data.offline.OfflineActionQueue
-import com.sandos.rider.data.offline.QueuedActionType
-import com.sandos.rider.data.offline.toArrivedRequest
-import com.sandos.rider.data.offline.toDeliverRequest
-import com.sandos.rider.data.offline.toFlushOutcome
-import com.sandos.rider.data.offline.toPickupRequest
+import com.sandos.rider.data.offline.replayQueuedAction
 import com.sandos.rider.data.prefs.AppSettings
 import com.sandos.rider.data.prefs.SettingsRepository
 import com.sandos.rider.domain.MapGeoMath
@@ -507,17 +502,7 @@ class IosAppContainer {
             (repository.value.mapsRoute(req) as? RiderResult.Success)?.data
         }
         offlineQueue.startAutoFlush(appScope, connectivity.isOnline) { action ->
-            val repo = repository.value
-            when (action.type) {
-                QueuedActionType.PICKED_UP -> repo.pickup(action.orderId, action.toPickupRequest())
-                QueuedActionType.ARRIVED -> repo.arrived(action.orderId, action.toArrivedRequest())
-                QueuedActionType.DELIVERED -> repo.deliver(action.orderId, action.toDeliverRequest())
-                QueuedActionType.UNREACHABLE_CLOSED -> {
-                    val audit = action.unreachableAudit
-                    if (audit == null) RiderResult.Failure(RiderError.Rejected("Missing unreachable audit"))
-                    else repo.closeUnreachable(action.orderId, audit)
-                }
-            }.toFlushOutcome()
+            replayQueuedAction(repository.value, action)
         }
     }
 

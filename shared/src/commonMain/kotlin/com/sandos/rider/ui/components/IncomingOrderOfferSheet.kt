@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import com.sandos.rider.domain.OrderKind
 import com.sandos.rider.PlatformBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -180,7 +181,7 @@ internal fun IncomingOrderOfferContent(
             listOf(
                 TacticalStopMarker(
                     id = offer.order.id,
-                    label = offer.order.orderNumber,
+                    label = offer.order.displayToken,
                     area = offer.order.drop.area,
                     lat = offer.order.drop.lat,
                     lng = offer.order.drop.lng,
@@ -371,7 +372,9 @@ internal fun IncomingOrderOfferContent(
                             numeric = false,
                         )
                     }
+                    offer.allOrders.firstOrNull { it.orderKind != OrderKind.STANDARD }?.let { OrderKindBadge(it) }
                 }
+                offer.allOrders.forEach { OrderNoteLine(it) }
             }
 
             // 3. Compact Inline Corridor Map + Unified Single Timeline (NO duplicated branch header)

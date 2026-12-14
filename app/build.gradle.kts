@@ -23,6 +23,10 @@ val googleMapsApiKey: String = secretValue("GOOGLE_MAPS_API_KEY", "MAPS_API_KEY"
 val releaseApiUrl: String = (project.findProperty("sandos.releaseApiUrl") as String?)
     ?: "https://sandos-backend.onrender.com"
 
+val robolectricSdk: Configuration by configurations.creating {
+    isTransitive = false
+}
+
 android {
     namespace = "com.sandos.rider"
     compileSdk = 35
@@ -80,10 +84,27 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "3g"
+            it.systemProperty("robolectric.logging.enabled", "false")
+            it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            // The Android SDK jar comes through Gradle (cached, proxy-aware); Robolectric itself stays offline.
+            val sdkJars = robolectricSdk
+            val sdkDir = layout.buildDirectory.dir("robolectric-sdk").get().asFile
+            it.inputs.files(sdkJars)
+            it.systemProperty("robolectric.offline", "true")
+            it.systemProperty("robolectric.dependency.dir", sdkDir.absolutePath)
+            it.doFirst {
+                sdkDir.mkdirs()
+                sdkJars.files.forEach { jar -> jar.copyTo(sdkDir.resolve(jar.name), overwrite = true) }
+            }
+        }
     }
 }
 
 dependencies {
+    robolectricSdk(libs.robolectric.android.all)
     implementation(project(":shared"))
 
     implementation(libs.androidx.core.ktx)
@@ -103,5 +124,15 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Layout tests measure real text, so Robolectric runs with its native graphics runtime.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.espresso.core)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.compose.foundation)
+    testImplementation(libs.androidx.compose.material3)
+    testImplementation(libs.ktor.client.mock)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.junit)
 }

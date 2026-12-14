@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -294,7 +296,10 @@ fun RiderLoginScreen(
                 text = "Sandos Rider v${PlatformConfig.versionName}",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
+                    // Hidden developer gesture (5 quick taps): a plain tap detector, not a button, so screen
+                    // readers do not announce a control that visibly does nothing.
+                    .pointerInput(Unit) {
+                        detectTapGestures {
                         val now = PlatformClock.nowMillis()
                         if (tapCount == 0 || now - firstTapAt > 3_000L) {
                             firstTapAt = now
@@ -305,6 +310,7 @@ fun RiderLoginScreen(
                         if (tapCount >= 5) {
                             devUnlocked = !devUnlocked
                             tapCount = 0
+                        }
                         }
                     }
                     .padding(vertical = 10.dp),

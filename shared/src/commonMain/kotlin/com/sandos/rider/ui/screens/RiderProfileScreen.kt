@@ -85,6 +85,11 @@ import com.sandos.rider.ui.components.SandosSurfaceCard
 import com.sandos.rider.ui.components.SlidingSegmentedPill
 import com.sandos.rider.ui.theme.SandosRiderTheme
 import com.sandos.rider.ui.theme.SandosTheme
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 
 /** Device permissions the rider can repair from the Profile health card. */
 enum class PermissionKind { LOCATION, BACKGROUND_LOCATION, NOTIFICATIONS, BATTERY }
@@ -319,7 +324,9 @@ fun RiderProfileScreen(
             text = "Sandos Rider v${PlatformConfig.versionName}",
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
+                // Hidden developer gesture (5 quick taps): a plain tap detector, not an announced button.
+                .pointerInput(Unit) {
+                    detectTapGestures {
                     val now = PlatformClock.nowMillis()
                     if (tapCount == 0 || now - firstTapAt > 3_000L) {
                         firstTapAt = now
@@ -330,6 +337,7 @@ fun RiderProfileScreen(
                     if (tapCount >= 5) {
                         devUnlocked = !devUnlocked
                         tapCount = 0
+                    }
                     }
                 }
                 .padding(vertical = 10.dp),
@@ -438,16 +446,19 @@ private fun SettingsToggleRow(
     onChange: (Boolean) -> Unit,
 ) {
     val c = SandosTheme.colors
+    // The whole row is one labelled switch: screen readers announce "<title>, switch, on/off" and a gloved tap
+    // anywhere on the row flips it (the bare Switch used to be an unlabelled 48 dp target).
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp),
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(icon, contentDescription = null, tint = if (checked) c.ember else c.textMuted, modifier = Modifier.size(20.dp))
         Text(title, style = MaterialTheme.typography.titleSmall, color = c.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Switch(checked = checked, onCheckedChange = onChange, colors = switchColors())
+        Switch(checked = checked, onCheckedChange = null, colors = switchColors())
     }
 }
 

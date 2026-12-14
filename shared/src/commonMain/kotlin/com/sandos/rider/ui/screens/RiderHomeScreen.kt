@@ -1,5 +1,8 @@
 package com.sandos.rider.ui.screens
 
+import com.sandos.rider.ui.components.OrderTokenText
+import com.sandos.rider.ui.components.OrderNoteLine
+import com.sandos.rider.ui.components.OrderKindBadge
 import com.sandos.rider.PlatformActions
 
 import androidx.compose.animation.AnimatedVisibility
@@ -157,7 +160,7 @@ fun RiderHomeScreen(
         listOf(
             TacticalStopMarker(
                 id = ord.id,
-                label = ord.orderNumber,
+                label = ord.displayToken,
                 area = ord.drop.area,
                 lat = ord.drop.lat,
                 lng = ord.drop.lng,
@@ -870,14 +873,22 @@ private fun ActiveBannerCard(order: RiderOrder, onOpenActive: () -> Unit) {
                 Icon(Icons.Rounded.TwoWheeler, contentDescription = null, tint = c.onEmber, modifier = Modifier.size(20.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${order.orderNumber} · ${order.drop.area}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = c.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OrderTokenText(
+                        orderNumber = order.orderNumber,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = c.textPrimary,
+                    )
+                    Text(
+                        text = "· ${order.drop.area}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = c.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
                 Text(
                     text = tr(S.HOME_ACTIVE_BANNER),
                     style = MaterialTheme.typography.bodySmall,
@@ -900,13 +911,20 @@ private fun AvailableOfferCard(offer: DispatchOffer, onAccept: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(order.drop.area, style = MaterialTheme.typography.titleMedium, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${order.orderNumber} · ${Format.distance(order.distanceKm)} · ${order.items.sumOf { it.qty }} items",
-                    style = SandosTheme.numeric.micro,
-                    color = c.textSecondary,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OrderTokenText(order.orderNumber, style = SandosTheme.numeric.micro, color = c.textSecondary)
+                    Text(
+                        "· ${Format.distance(order.distanceKm)} · ${tr(S.ORDER_ITEMS, order.itemCount)}",
+                        style = SandosTheme.numeric.micro,
+                        color = c.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OrderKindBadge(order)
+                OrderNoteLine(order)
             }
             IntelligencePill(
                 text = Format.rupees(offer.payoutBreakdown?.guaranteedTotal ?: order.payout),

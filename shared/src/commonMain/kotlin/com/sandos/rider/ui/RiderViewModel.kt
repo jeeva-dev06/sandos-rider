@@ -67,6 +67,7 @@ import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryError
 import com.sandos.rider.domain.DeliveryStateMachine
 import com.sandos.rider.domain.MapGeoMath
+import com.sandos.rider.domain.OrderKind
 import com.sandos.rider.domain.RoadRoute
 import com.sandos.rider.domain.SimLegKind
 import com.sandos.rider.domain.SimulatorLegPlanner
@@ -152,6 +153,7 @@ class RiderViewModel(
     private var doorstepVisible: Boolean = false
     private var paymentsConfigCache: PaymentsConfig? = null
     private var gateNotesKey: String? = null
+    private var resyncJob: Job? = null
 
     /**
      * Dev Route Simulator: drives a simulated rider along the real road route and pushes each position
@@ -202,7 +204,12 @@ class RiderViewModel(
             }
         }
         viewModelScope.launch {
-            connectivity.collect { online -> _state.update { it.copy(networkOnline = online) } }
+            var wasOnline = connectivity.value
+            connectivity.collect { online ->
+                _state.update { it.copy(networkOnline = online) }
+                if (online && !wasOnline) resyncAfterReconnect()
+                wasOnline = online
+            }
         }
         viewModelScope.launch {
             // Net take-home follows the earnings and the rider's own fuel rate.
@@ -636,12 +643,14 @@ class RiderViewModel(
             is RiderResult.Success -> {
                 val orders = result.data.filter { !it.status.isTerminal }
                 if (orders.isNotEmpty()) {
+                    val before = carriedStatuses()
                     _state.update { s ->
                         s.withBatch(mergeServerOrders(s.batch, orders)).copy(
                             duty = DutyStatus.ONLINE,
                             onlineSinceMs = s.onlineSinceMs ?: clock(),
                         )
                     }
+                    noticeStepBack(before)
                     loadGateNotes()
                     ensureClockTicker()
                 } else if (localIdBefore != null) {
@@ -745,6 +754,22 @@ class RiderViewModel(
             is RiderEvent.KitchenUpdate -> onKitchenUpdate(event)
             is RiderEvent.OrderUpdated -> onOrderUpdated(event.order)
             is RiderEvent.OrderCancelled -> onOrderCancelled(event.orderId)
+            RiderEvent.Resynced -> resyncAfterReconnect()
+        }
+    }
+
+    /**
+     * After a socket reconnect or the network coming back: re-read the carried orders and the open offers once.
+     * Lifecycle steps are never re-sent from here (each one kept its client_event_id in the offline queue).
+     */
+    private fun resyncAfterReconnect() {
+        if (!_state.value.isLoggedIn || resyncJob?.isActive == true) return
+        resyncJob = viewModelScope.launch {
+            val r = repo
+            refreshActiveOrders(r)
+            val s = _state.value
+            if (s.duty == DutyStatus.ONLINE && s.activeOrder == null) loadAvailable(r)
+            updateTracking()
         }
     }
 
@@ -833,6 +858,12 @@ class RiderViewModel(
     }
 
     private fun onOrderUpdated(order: RiderOrder) {
+        val before = carriedStatuses()
+        applyOrderUpdate(order)
+        noticeStepBack(before)
+    }
+
+    private fun applyOrderUpdate(order: RiderOrder) {
         val s = _state.value
         val batch = s.batch
         if (batch != null && batch.slot(order.id) != null && s.activeOrder?.id != order.id) {
@@ -1490,6 +1521,19 @@ class RiderViewModel(
      */
     private fun contextFor(order: RiderOrder, local: DeliveryContext?): DeliveryContext {
         val prev: DeliveryContext? = local?.takeIf { it.orderId == order.id }
+        if (prev != null && isSteppedBack(order, prev)) {
+            // The branch stepped the bag back to the counter (backend v4.6.1): the server is right. The bag was
+            // already checked, so the rider only slides "Picked up" again; the first pickup's wait pay stands.
+            return DeliveryStateMachine.syncOrderPayment(
+                DeliveryStateMachine.start(order).copy(
+                    checkedItemIds = prev.checkedItemIds.filter { it in order.items.map { item -> item.id } }.toSet()
+                        .ifEmpty { order.items.map { it.id }.toSet() },
+                    bagVerified = true,
+                    collectedMode = prev.collectedMode ?: DeliveryStateMachine.start(order).collectedMode,
+                ),
+                order,
+            )
+        }
         if (prev != null && order.status.ordinal <= prev.status.ordinal) {
             return DeliveryStateMachine.syncOrderPayment(
                 prev.copy(pinSha256 = prev.pinSha256 ?: order.deliveryPinSha256),
@@ -1513,6 +1557,36 @@ class RiderViewModel(
             )
         }
         return DeliveryStateMachine.syncOrderPayment(ctx, order)
+    }
+
+    /**
+     * A server view that went back to the counter after a confirmed pickup: `picked_up_at` stays set while the
+     * status is ASSIGNED / AT_KITCHEN again. A stale read from before the pickup has no `picked_up_at`, so a
+     * pickup still waiting in the offline queue is never undone by it.
+     */
+    private fun isSteppedBack(order: RiderOrder, prev: DeliveryContext): Boolean =
+        order.pickedUpAt != null &&
+            (order.status == OrderStatus.ASSIGNED || order.status == OrderStatus.AT_KITCHEN) &&
+            (prev.status == OrderStatus.PICKED_UP || prev.status == OrderStatus.ARRIVED_AT_DROP)
+
+    /** Tells the rider once when a carried order was moved back to the counter by the branch. */
+    private fun noticeStepBack(before: Map<String, OrderStatus>) {
+        val now = carriedStatuses()
+        val steppedBack = now.any { (id, status) ->
+            val was = before[id]
+            (was == OrderStatus.PICKED_UP || was == OrderStatus.ARRIVED_AT_DROP) &&
+                (status == OrderStatus.AT_KITCHEN || status == OrderStatus.ASSIGNED)
+        }
+        if (!steppedBack) return
+        _state.update { it.copy(showPinSheet = false, deliveryError = null, unreachable = null) }
+        updateTracking()
+        toast(S.ORDER_STEPPED_BACK)
+    }
+
+    private fun carriedStatuses(): Map<String, OrderStatus> {
+        val s = _state.value
+        return s.batch?.slots?.associate { it.order.id to it.delivery.status }
+            ?: listOfNotNull(s.delivery?.let { it.orderId to it.status }).toMap()
     }
 
     // ------------------------------------------------------------------ v1.1 corridor batch & counter
@@ -1560,7 +1634,7 @@ class RiderViewModel(
                 BatchedOrderSlot(
                     order = order,
                     bagColorTag = color,
-                    bagLabel = "#${order.orderNumber.substringAfterLast('-')} ${color.name}",
+                    bagLabel = "#${OrderKind.shortToken(order.orderNumber)} ${color.name}",
                     dropSequence = index + 1,
                     corridorName = order.drop.area,
                 )

@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -135,7 +136,7 @@ internal fun MapRecenterPill(expanded: Boolean, onClick: () -> Unit, modifier: M
         color = c.card.copy(alpha = 0.95f),
         border = BorderStroke(1.dp, if (expanded) c.ember.copy(alpha = 0.65f) else c.hairline),
         shadowElevation = 4.dp,
-        modifier = modifier,
+        modifier = modifier.testTag(RiderTestTags.RECENTER),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = if (expanded) 11.dp else 9.dp, vertical = 8.dp),

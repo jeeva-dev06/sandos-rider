@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.screens
 
+import com.sandos.rider.ui.components.OrderTokenText
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -765,7 +766,7 @@ private fun TripRow(trip: TripRecord) {
         verticalAlignment = Alignment.Top,
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("#${trip.orderNumber}", style = SandosTheme.numeric.small, color = c.textPrimary)
+            OrderTokenText(trip.orderNumber, style = SandosTheme.numeric.small, color = c.textPrimary)
             Text(
                 "${trip.area} · ${Format.timeOfDay(trip.completedAt)} · ${Format.distance(trip.distanceKm)}",
                 style = MaterialTheme.typography.bodySmall,

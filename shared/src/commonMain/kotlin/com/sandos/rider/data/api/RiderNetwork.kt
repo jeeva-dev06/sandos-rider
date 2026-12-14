@@ -3,6 +3,8 @@ package com.sandos.rider.data.api
 import com.sandos.rider.PlatformConfig
 import com.sandos.rider.data.auth.TokenStore
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -78,7 +80,12 @@ object RiderNetwork {
         }
     }
 
-    fun httpClient(debugLogging: Boolean = PlatformConfig.debugBuild): HttpClient = HttpClient {
+    fun httpClient(
+        debugLogging: Boolean = PlatformConfig.debugBuild,
+        engine: HttpClientEngine? = null,
+    ): HttpClient = if (engine != null) HttpClient(engine) { configure(debugLogging) } else HttpClient { configure(debugLogging) }
+
+    private fun HttpClientConfig<*>.configure(debugLogging: Boolean) {
         install(ContentNegotiation) {
             json(RiderJson)
         }

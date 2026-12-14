@@ -248,7 +248,6 @@ object BatchOrderCoordinator {
 
     /** "#1042 ORANGE" from order number "SND-1042". */
     private fun bagLabel(order: RiderOrder, color: BagColorTag): String {
-        val short = order.orderNumber.substringAfterLast('-').ifBlank { order.orderNumber }
-        return "#$short ${color.name}"
+        return "#${OrderKind.shortToken(order.orderNumber)} ${color.name}"
     }
 }

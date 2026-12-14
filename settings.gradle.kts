@@ -18,6 +18,15 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Robolectric's large binaries (unit tests only: the Android SDK jar and the native graphics runtime) from
+        // Google's Maven Central mirror.
+        exclusiveContent {
+            forRepository { maven("https://maven-central.storage-download.googleapis.com/maven2") }
+            filter {
+                includeModule("org.robolectric", "android-all-instrumented")
+                includeModule("org.robolectric", "nativeruntime-dist-compat")
+            }
+        }
         google()
         mavenCentral()
     }

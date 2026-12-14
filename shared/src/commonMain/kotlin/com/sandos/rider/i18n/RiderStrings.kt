@@ -192,6 +192,17 @@ enum class S(val en: String, val ta: String) {
     SIM_BADGE("Test GPS", "டெஸ்ட் GPS"),
     DEMO_MODE("Demo Mode", "Demo Mode"),
 
+    // --- v2.2.2 order types & re-pickup (backend v4.6.1)
+    ORDER_STEPPED_BACK(
+        "The branch moved this order back to the counter. Collect the bag and slide Picked Up again.",
+        "Branch இந்த ஆர்டரை கவுண்டருக்கு திரும்ப வச்சிருக்காங்க. பையை எடுத்து மறுபடியும் Picked Up ஸ்லைடு பண்ணுங்க.",
+    ),
+    ORDER_KIND_SCHEDULED("Scheduled", "முன்பதிவு"),
+    ORDER_KIND_PREORDER("Pre-order", "முன் ஆர்டர்"),
+    ORDER_KIND_BULK("Bulk", "மொத்த ஆர்டர்"),
+    ORDER_SLOT("Slot %s", "நேரம் %s"),
+    ORDER_ITEMS("%d items", "%d பொருட்கள்"),
+
     // --- connectivity / sync
     NETWORK_OFFLINE("No network. Actions will sync automatically.", "Network இல்ல. அப்புறம் தானா sync ஆகும்."),
     PENDING_SYNC("%d action(s) waiting to sync", "%d action sync-க்கு காத்திருக்கு"),

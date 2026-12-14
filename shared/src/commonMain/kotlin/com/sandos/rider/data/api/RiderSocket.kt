@@ -17,14 +17,29 @@ import kotlin.random.Random
  * Reconnects with jittered exponential backoff (1 s -> 30 s) and ignores unknown or malformed frames.
  */
 class RiderSocket(
-    private val client: HttpClient,
     baseUrl: String,
     private val tokenProvider: () -> String?,
+    /** Opens one socket: calls onOpen once connected, onText per text frame, returns when it closes. */
+    private val session: suspend (url: String, onOpen: suspend () -> Unit, onText: suspend (String) -> Unit) -> Unit,
 ) {
+    constructor(client: HttpClient, baseUrl: String, tokenProvider: () -> String?) : this(
+        baseUrl,
+        tokenProvider,
+        { url, onOpen, onText ->
+            client.webSocket(urlString = url) {
+                onOpen()
+                for (frame in incoming) {
+                    if (frame is Frame.Text) onText(frame.readText())
+                }
+            }
+        },
+    )
+
     private val normalizedBase = RiderNetwork.normalizeBaseUrl(baseUrl)
 
     fun events(): Flow<RiderEvent> = flow {
         var failures = 0
+        var connectedBefore = false
         while (true) {
             val url = socketUrl(tokenProvider())
             if (url == null) {
@@ -32,14 +47,16 @@ class RiderSocket(
                 continue
             }
             try {
-                client.webSocket(urlString = url) {
-                    failures = 0
-                    for (frame in incoming) {
-                        if (frame is Frame.Text) {
-                            decode(frame.readText())?.let { emit(it) }
-                        }
-                    }
-                }
+                session(
+                    url,
+                    {
+                        failures = 0
+                        // Anything sent while the socket was down is lost: ask the app to re-read its state.
+                        if (connectedBefore) emit(RiderEvent.Resynced)
+                        connectedBefore = true
+                    },
+                    { text -> decode(text)?.let { emit(it) } },
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -61,7 +78,7 @@ class RiderSocket(
     }
 
     private fun decode(text: String): RiderEvent? = try {
-        RiderJson.decodeFromString<RiderEvent>(text)
+        RiderJson.decodeFromString<RiderEvent>(text).takeIf { it !is RiderEvent.Resynced }
     } catch (_: SerializationException) {
         null
     } catch (_: IllegalArgumentException) {

@@ -104,7 +104,7 @@ fun ManagerEscalationSheet(
         ) {
             Text(tr(S.ESCALATE_TITLE), style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
             if (!orderNumber.isNullOrBlank()) {
-                Text("#$orderNumber", style = SandosTheme.numeric.medium, color = colors.textSecondary)
+                OrderTokenText(orderNumber, style = SandosTheme.numeric.medium, color = colors.textSecondary)
             }
 
             OutlinedButton(

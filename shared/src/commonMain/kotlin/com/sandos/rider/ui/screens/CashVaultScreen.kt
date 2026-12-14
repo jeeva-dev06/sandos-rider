@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.screens
 
+import com.sandos.rider.ui.components.OrderTokenText
 import com.sandos.rider.ui.components.QrCodeImage
 
 
@@ -452,7 +453,7 @@ private fun CompactLedgerRow(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("#${entry.orderNumber}", style = SandosTheme.numeric.small, color = c.textPrimary)
+                    OrderTokenText(entry.orderNumber, style = SandosTheme.numeric.small, color = c.textPrimary)
                     Text(Format.timeOfDay(entry.collectedAt), style = SandosTheme.numeric.micro, color = c.textMuted)
                 }
                 Text(
@@ -694,7 +695,7 @@ private fun DoorstepUpiCard(order: RiderOrder, onOpen: () -> Unit) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(bi("Doorstep UPI QR", "வாசல்ல UPI QR"), style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
-                Text("#${order.orderNumber} · ${order.customer.name}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary, maxLines = 1)
+                Text("${order.displayToken} · ${order.customer.name}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary, maxLines = 1)
             }
             Text(Format.rupees(order.effectiveCodAmount), style = SandosTheme.numeric.medium, color = c.amber)
         }

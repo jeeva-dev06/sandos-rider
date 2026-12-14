@@ -6,14 +6,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,8 +56,15 @@ private const val HOLD_MS = 1200
 private const val RAIN_FONT_BOOST = 1.15f
 
 /**
- * Rain / glove mode wrapper: enlarges text, offers a "screen lock" pill and, once locked, swallows
- * every touch (raindrops) until the rider deliberately holds the unlock pill for 1.2 s.
+ * The "lock the screen" action while rain / glove mode is on and the screen is unlocked, else null. The host's
+ * bottom bar shows it as [RainLockBar], so the lock never floats over a screen's own top controls (SOS, the HUD,
+ * the simulator bar).
+ */
+val LocalRainLock = compositionLocalOf<(() -> Unit)?> { null }
+
+/**
+ * Rain / glove mode wrapper: enlarges text, offers a "screen lock" action (see [LocalRainLock]) and, once locked,
+ * swallows every touch (raindrops) until the rider deliberately holds the unlock pill for 1.2 s.
  */
 @Composable
 fun RainGloveOverlay(
@@ -69,18 +79,15 @@ fun RainGloveOverlay(
     }
     val base = LocalDensity.current
     val boosted = Density(base.density, fontScale = base.fontScale * RAIN_FONT_BOOST)
+    val latestOnLockChange = rememberUpdatedState(onLockChange)
+    val lock = remember { { latestOnLockChange.value(true) } }
     Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalDensity provides boosted) { content() }
+        CompositionLocalProvider(
+            LocalDensity provides boosted,
+            LocalRainLock provides if (locked) null else lock,
+        ) { content() }
 
-        if (!locked) {
-            LockPill(
-                onClick = { onLockChange(true) },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(12.dp),
-            )
-        } else {
+        if (locked) {
             // Scrim swallows all touches; the hold button sits above it as a sibling.
             Box(
                 Modifier
@@ -105,18 +112,23 @@ fun RainGloveOverlay(
     }
 }
 
+/** A full-width, glove-sized "Screen lock (rain)" bar for the top of the host's bottom navigation. */
 @Composable
-private fun LockPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun RainLockBar(onLock: () -> Unit, modifier: Modifier = Modifier) {
     val c = SandosTheme.colors
     val label = tr(S.SCREEN_LOCK_RAIN)
     Row(
         modifier = modifier
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .fillMaxWidth()
+            .background(c.card)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(26.dp))
             .background(c.textPrimary)
-            .clickable(onClickLabel = label, onClick = onClick)
+            .clickable(onClickLabel = label, onClick = onLock)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         Icon(Icons.Filled.Lock, contentDescription = null, tint = c.canvas)
         Text(
@@ -124,6 +136,8 @@ private fun LockPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
             color = c.canvas,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 8.dp),
         )
     }

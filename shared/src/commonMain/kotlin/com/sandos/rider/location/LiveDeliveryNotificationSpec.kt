@@ -1,5 +1,6 @@
 package com.sandos.rider.location
 
+import com.sandos.rider.domain.OrderKind
 import com.sandos.rider.data.api.BagColorTag
 import com.sandos.rider.data.api.OrderStatus
 import com.sandos.rider.data.api.RiderOrder
@@ -23,7 +24,7 @@ object LiveNotificationSpecBuilder {
         waitPay: WaitPayStatus?,
         lang: Lang,
     ): LiveDeliveryNotificationSpec {
-        val shortNum = order.orderNumber.substringAfterLast('-').ifBlank { order.orderNumber }
+        val shortNum = OrderKind.shortToken(order.orderNumber)
         val bagTag = (bagColor ?: order.bagColor)?.name
         val orderHeader = if (bagTag != null) "#$shortNum $bagTag" else "#$shortNum"
         val dist = Format.distance(order.distanceKm)

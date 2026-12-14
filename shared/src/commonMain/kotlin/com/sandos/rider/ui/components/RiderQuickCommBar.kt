@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import androidx.compose.ui.platform.testTag
 import com.sandos.rider.PlatformActions
 
 import androidx.compose.animation.AnimatedVisibility
@@ -81,7 +82,7 @@ fun RiderQuickCommBar(
         }
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.fillMaxWidth().testTag(RiderTestTags.QUICK_COMM), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             EmberGradientButton(
                 text = tr(S.NAVIGATE),
@@ -95,7 +96,8 @@ fun RiderQuickCommBar(
                 enabled = !customerPhone.isNullOrBlank(),
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp),
+                    .height(50.dp)
+                    .testTag(RiderTestTags.CALL_CUSTOMER),
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, if (customerPhone.isNullOrBlank()) c.hairline else c.ember.copy(alpha = 0.65f)),
                 colors = ButtonDefaults.outlinedButtonColors(

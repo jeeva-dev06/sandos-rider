@@ -195,7 +195,17 @@ fun ShiftControlsPanel(
 
         // (b) heading home
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = shift.headingHomeEnabled,
+                        role = Role.Switch,
+                        onValueChange = { onAction(RiderAction.SetHeadingHome(it)) },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(Icons.Rounded.Home, null, tint = colors.textSecondary, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
@@ -205,7 +215,7 @@ fun ShiftControlsPanel(
                 )
                 Switch(
                     checked = shift.headingHomeEnabled,
-                    onCheckedChange = { onAction(RiderAction.SetHeadingHome(it)) },
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(checkedTrackColor = colors.emerald),
                 )
             }

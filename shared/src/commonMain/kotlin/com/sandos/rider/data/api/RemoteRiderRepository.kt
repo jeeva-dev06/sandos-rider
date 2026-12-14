@@ -2,6 +2,7 @@ package com.sandos.rider.data.api
 
 import com.sandos.rider.data.auth.TokenStore
 import com.sandos.rider.domain.percentEncodeQueryValue
+import io.ktor.client.engine.HttpClientEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -20,13 +21,15 @@ class RemoteRiderRepository(
     private val tokenStore: TokenStore,
     onSessionExpired: () -> Unit,
     debugLogging: Boolean,
+    /** Null = the platform engine; tests pass a mock engine that answers like sandos-backend. */
+    engine: HttpClientEngine? = null,
 ) : RiderRepository {
 
     override val isDemo: Boolean = false
 
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val normalizedBaseUrl = RiderNetwork.normalizeBaseUrl(baseUrl)
-    private val client = RiderNetwork.httpClient(debugLogging)
+    private val client = RiderNetwork.httpClient(debugLogging, engine)
     private val http = RiderHttpSession(normalizedBaseUrl, client, tokenStore, onSessionExpired)
     private val socket = RiderSocket(client, normalizedBaseUrl) { tokenStore.tokens()?.accessToken }
 

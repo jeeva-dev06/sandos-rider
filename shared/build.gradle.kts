@@ -49,7 +49,8 @@ kotlin {
             implementation(libs.jetbrains.lifecycle.viewmodel)
             implementation(libs.jetbrains.lifecycle.runtime.compose)
 
-            implementation(libs.ktor.client.core)
+            // api: RemoteRiderRepository takes an optional engine (tests inject a mock sandos-backend).
+            api(libs.ktor.client.core)
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.serialization.kotlinx.json)
             implementation(libs.ktor.client.websockets)
