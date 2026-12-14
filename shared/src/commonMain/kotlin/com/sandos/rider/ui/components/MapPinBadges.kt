@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material3.Icon
@@ -100,23 +101,26 @@ internal fun StopPinBadge(size: Dp, fill: Color, number: Int?, area: String, com
     }
 }
 
-/** Live GPS rider puck. */
+/**
+ * Live GPS rider puck. With [heading] it shows a north-pointing navigation arrow that the map rotates
+ * to the rider's road bearing (marker rotation on Google Maps, a rotate modifier on the OSM canvas).
+ */
 @Composable
-internal fun RiderPinBadge(online: Boolean, size: Dp = 32.dp) {
+internal fun RiderPinBadge(online: Boolean, size: Dp = 32.dp, heading: Boolean = false, modifier: Modifier = Modifier) {
     val c = SandosTheme.colors
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(c.card)
-            .border(2.5.dp, if (online) c.ember else c.textMuted, CircleShape),
+            .background(if (heading) c.ember else c.card)
+            .border(2.5.dp, if (heading) c.card else if (online) c.ember else c.textMuted, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = Icons.Rounded.TwoWheeler,
+            imageVector = if (heading) Icons.Rounded.Navigation else Icons.Rounded.TwoWheeler,
             contentDescription = "Rider",
-            tint = if (online) c.ember else c.textMuted,
-            modifier = Modifier.size(18.dp),
+            tint = if (heading) c.onEmber else if (online) c.ember else c.textMuted,
+            modifier = Modifier.size(if (heading) 19.dp else 18.dp),
         )
     }
 }

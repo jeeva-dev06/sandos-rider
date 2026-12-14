@@ -14,6 +14,7 @@ import com.sandos.rider.domain.MapsDiagnostic
 import com.sandos.rider.domain.MapsEngineKind
 import com.sandos.rider.domain.MapsEngineStatus
 import com.sandos.rider.domain.RoadRoute
+import com.sandos.rider.domain.RouteProgress
 import com.sandos.rider.ui.components.RiderHapticEvent
 import com.sandos.rider.ui.components.TacticalStopMarker
 
@@ -22,7 +23,7 @@ import com.sandos.rider.ui.components.TacticalStopMarker
  * Keeps secrets (like full Google Maps API keys) out of common shared state.
  */
 object PlatformConfig {
-    var versionName: String = "2.2.0"
+    var versionName: String = "2.2.1"
     var defaultApiUrl: String = "http://192.168.1.6:8000"
     var sandosUpiVpa: String = "sandos.thoraipakkam@okicici"
     var sandosUpiName: String = "Sandos Thoraipakkam"
@@ -155,4 +156,10 @@ expect fun PlatformMapCanvas(
     recenterAlignment: Alignment,
     recenterPadding: PaddingValues,
     onRecenter: (() -> Unit)?,
+    /** Heading of the rider arrow (0..360, 0 = north); null draws the plain rider puck. */
+    riderBearing: Float?,
+    /** Live tracking split of [route]: travelled trail (dimmed) and road ahead (Ember). */
+    progress: RouteProgress?,
+    /** Keep the camera on the rider and the road ahead until the rider pans / zooms (Recenter resumes). */
+    followRider: Boolean,
 )

@@ -275,6 +275,7 @@ class UserDefaultsSettingsRepository(
         defaults.setInteger(next.dailyGoalNet.toLong(), forKey = K_GOAL)
         defaults.setBool(next.autoSunlightMode, forKey = K_SUN)
         defaults.setBool(next.keepScreenOnActive, forKey = K_KEEP_ON)
+        defaults.setBool(next.devRouteSimulator, forKey = K_DEV_SIM)
     }
 
     private fun has(key: String): Boolean = defaults.objectForKey(key) != null
@@ -300,6 +301,7 @@ class UserDefaultsSettingsRepository(
             dailyGoalNet = if (has(K_GOAL)) defaults.integerForKey(K_GOAL).toInt() else d.dailyGoalNet,
             autoSunlightMode = bool(K_SUN, d.autoSunlightMode),
             keepScreenOnActive = bool(K_KEEP_ON, d.keepScreenOnActive),
+            devRouteSimulator = bool(K_DEV_SIM, d.devRouteSimulator),
         )
     }
 
@@ -318,6 +320,7 @@ class UserDefaultsSettingsRepository(
         const val K_GOAL = "sandos_daily_goal_net"
         const val K_SUN = "sandos_auto_sunlight"
         const val K_KEEP_ON = "sandos_keep_screen_on"
+        const val K_DEV_SIM = "sandos_dev_route_simulator"
     }
 }
 

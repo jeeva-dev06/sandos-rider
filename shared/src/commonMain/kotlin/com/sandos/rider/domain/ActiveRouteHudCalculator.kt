@@ -83,6 +83,22 @@ object ActiveRouteHudCalculator {
         )
     }
 
+    /**
+     * Live readout while the rider moves along the road: the metres still ahead of the rider on the active
+     * polyline ([RouteProgress.remainingMeters]) and the routed duration scaled to that share. Unlike
+     * [compute] it counts all the way down to 0 m / 0 min on arrival.
+     */
+    fun fromProgress(progress: RouteProgress, leg: RoadRoute?): ActiveHudRouteMetrics {
+        val km = (progress.remainingMeters / 1000.0).coerceAtLeast(0.0)
+        val seconds = progress.etaSeconds(leg)
+        val minutes = if (progress.remainingMeters < 1.0) 0 else (seconds / 60.0).roundToInt().coerceAtLeast(1)
+        return ActiveHudRouteMetrics(
+            distanceKm = km,
+            etaMinutes = minutes,
+            isLiveRoute = leg?.isRoadSnapped == true,
+        )
+    }
+
     private fun estimateMinutes(distanceKm: Double): Int =
         (distanceKm / FALLBACK_KM_PER_MINUTE).roundToInt().coerceAtLeast(1)
 }

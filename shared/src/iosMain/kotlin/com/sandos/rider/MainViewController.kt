@@ -29,7 +29,7 @@ fun MainViewController(
     sandosUpiName: String = "Sandos Thoraipakkam",
 ): UIViewController {
     PlatformConfig.configure(
-        versionName = versionName.ifBlank { "2.2.0" },
+        versionName = versionName.ifBlank { "2.2.1" },
         defaultApiUrl = defaultApiUrl.ifBlank { "https://sandos-backend.onrender.com" },
         sandosUpiVpa = sandosUpiVpa,
         sandosUpiName = sandosUpiName,

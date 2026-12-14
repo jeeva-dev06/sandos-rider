@@ -24,6 +24,9 @@ data class AppSettings(
     val dailyGoalNet: Int = 800,
     val autoSunlightMode: Boolean = false,
     val keepScreenOnActive: Boolean = true,
+    // ---- v2.2.1 developer tools
+    /** Dev Route Simulator (Test GPS): drives a simulated rider along the real road route. Off for real riders. */
+    val devRouteSimulator: Boolean = false,
 )
 
 /** Persisted app preferences (DataStore in the app, in-memory in tests/previews). */

@@ -36,6 +36,7 @@ import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.PickupChance
 import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.RoadRoute
+import com.sandos.rider.domain.RouteProgress
 import com.sandos.rider.ui.components.MapRecenterPill
 import com.sandos.rider.ui.components.RiderHapticEvent
 import com.sandos.rider.ui.components.TacticalStopMarker
@@ -495,6 +496,35 @@ interface IosMapViewFactory {
     )
 }
 
+/**
+ * Optional live-tracking layer of an [IosMapViewFactory] (v2.2.1). When the active factory implements it,
+ * the structural [IosMapViewFactory.updateView] only draws the kitchen and drop pins, and this draws the
+ * rider arrow (rotated to [bearing]), the travelled trail and the Ember road ahead, and eases the camera
+ * after the rider while [follow] is on and the rider has not panned / zoomed since the last Recenter.
+ * Called every frame while the rider marker glides; [routeVersion] changes only when the road split does.
+ */
+interface IosLiveRouteRenderer {
+    fun updateLive(
+        view: UIView,
+        hasRider: Boolean,
+        riderLat: Double,
+        riderLng: Double,
+        bearing: Double,
+        consumed: List<GeoPoint>,
+        remaining: List<GeoPoint>,
+        routeVersion: Int,
+        isRoadSnapped: Boolean,
+        follow: Boolean,
+    )
+}
+
+/** Plain (non-snapshot) bookkeeping so per-frame marker updates never trigger extra recompositions. */
+private class LiveMapKeys {
+    var lastRouteKey: Any? = null
+    var routeVersion: Int = 0
+    var lastStructuralKey: Any? = null
+}
+
 object IosMapRegistry {
     var googleMapFactory: IosMapViewFactory? = null
 }
@@ -517,6 +547,9 @@ actual fun PlatformMapCanvas(
     recenterAlignment: Alignment,
     recenterPadding: PaddingValues,
     onRecenter: (() -> Unit)?,
+    riderBearing: Float?,
+    progress: RouteProgress?,
+    followRider: Boolean,
 ) {
     val c = SandosTheme.colors
     var recenterNonce by remember { mutableIntStateOf(0) }
@@ -526,6 +559,19 @@ actual fun PlatformMapCanvas(
         AppleMapKitFactory
     }
     val stopList = remember(stops) { stops.map { it.first.copy(lat = it.second.lat, lng = it.second.lng) } }
+    // Live tracking needs a factory with the live layer; otherwise fall back to the full redraw path.
+    val liveLayer = if (!compactCorridor && (followRider || progress != null)) activeFactory as? IosLiveRouteRenderer else null
+    val liveRoute = progress?.remaining ?: route.points
+    val liveTrail = progress?.consumed.orEmpty()
+    val keys = remember { LiveMapKeys() }
+    val routeKey = Pair(liveTrail, liveRoute)
+    if (keys.lastRouteKey != routeKey) {
+        keys.lastRouteKey = routeKey
+        keys.routeVersion++
+    }
+    val routeVersion = keys.routeVersion
+    val structuralRider = if (liveLayer != null) null else rider
+    val structuralRoute = if (liveLayer != null) emptyList() else route.points
 
     Box(modifier = modifier.background(c.mapCanvas).clipToBounds()) {
         UIKitView(
@@ -534,10 +580,10 @@ actual fun PlatformMapCanvas(
                     dark = c.isDark,
                     kitchenLat = kitchen.lat,
                     kitchenLng = kitchen.lng,
-                    riderLat = rider?.lat,
-                    riderLng = rider?.lng,
+                    riderLat = structuralRider?.lat,
+                    riderLng = structuralRider?.lng,
                     stops = stopList,
-                    routePoints = route.points,
+                    routePoints = structuralRoute,
                     isRoadSnapped = route.isRoadSnapped,
                     compactCorridor = compactCorridor,
                     interactive = interactive,
@@ -548,19 +594,38 @@ actual fun PlatformMapCanvas(
             modifier = Modifier.fillMaxSize(),
             update = { view ->
                 view.userInteractionEnabled = interactive
-                activeFactory.updateView(
+                val structuralKey = listOf(
+                    c.isDark, kitchen, structuralRider, stopList, structuralRoute, route.isRoadSnapped,
+                    compactCorridor, interactive, recenterNonce,
+                )
+                if (structuralKey != keys.lastStructuralKey) {
+                    keys.lastStructuralKey = structuralKey
+                    activeFactory.updateView(
+                        view = view,
+                        dark = c.isDark,
+                        kitchenLat = kitchen.lat,
+                        kitchenLng = kitchen.lng,
+                        riderLat = structuralRider?.lat,
+                        riderLng = structuralRider?.lng,
+                        stops = stopList,
+                        routePoints = structuralRoute,
+                        isRoadSnapped = route.isRoadSnapped,
+                        compactCorridor = compactCorridor,
+                        interactive = interactive,
+                        recenterNonce = recenterNonce,
+                    )
+                }
+                liveLayer?.updateLive(
                     view = view,
-                    dark = c.isDark,
-                    kitchenLat = kitchen.lat,
-                    kitchenLng = kitchen.lng,
-                    riderLat = rider?.lat,
-                    riderLng = rider?.lng,
-                    stops = stopList,
-                    routePoints = route.points,
+                    hasRider = rider != null,
+                    riderLat = rider?.lat ?: kitchen.lat,
+                    riderLng = rider?.lng ?: kitchen.lng,
+                    bearing = (riderBearing ?: 0f).toDouble(),
+                    consumed = liveTrail,
+                    remaining = liveRoute,
+                    routeVersion = routeVersion,
                     isRoadSnapped = route.isRoadSnapped,
-                    compactCorridor = compactCorridor,
-                    interactive = interactive,
-                    recenterNonce = recenterNonce,
+                    follow = followRider,
                 )
             },
         )

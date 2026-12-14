@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -79,6 +80,7 @@ import com.sandos.rider.data.map.SandosMapTileLoader
 import com.sandos.rider.domain.MapCamera
 import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.RoadRoute
+import com.sandos.rider.domain.RouteProgress
 import com.sandos.rider.shared.R
 import com.sandos.rider.ui.components.GoogleMapsSupport
 import com.sandos.rider.ui.components.KitchenPinBadge
@@ -410,6 +412,9 @@ actual fun PlatformMapCanvas(
     recenterAlignment: Alignment,
     recenterPadding: PaddingValues,
     onRecenter: (() -> Unit)?,
+    riderBearing: Float?,
+    progress: RouteProgress?,
+    followRider: Boolean,
 ) {
     val inspectionMode = LocalInspectionMode.current
     if (!inspectionMode && GoogleMapsSupport.isEnabled) {
@@ -427,6 +432,9 @@ actual fun PlatformMapCanvas(
             recenterAlignment = recenterAlignment,
             recenterPadding = recenterPadding,
             onRecenter = onRecenter,
+            riderBearing = riderBearing,
+            progress = progress,
+            followRider = followRider,
         )
         return
     }
@@ -476,12 +484,35 @@ actual fun PlatformMapCanvas(
         var userCamera by remember(stops.map { it.first.id }, boundPoints.size) {
             mutableStateOf<MapCamera?>(null)
         }
-        val activeCamera = userCamera ?: fittedCamera
+        // Live tracking: keep the rider and the road ahead in view, re-fitting every ~40 m of movement.
+        val followKey = if (followRider && rider != null) {
+            GeoPoint((rider.lat * 2_500.0).roundToInt() / 2_500.0, (rider.lng * 2_500.0).roundToInt() / 2_500.0)
+        } else {
+            null
+        }
+        val followCamera = remember(followKey, wPx, hPx) {
+            if (followKey == null || rider == null) {
+                null
+            } else {
+                val ahead = progress?.remaining.orEmpty()
+                val step = (ahead.size / 24).coerceAtLeast(1)
+                MapGeoMath.fitBoundsCamera(
+                    points = listOf(rider) + ahead.filterIndexed { i, _ -> i % step == 0 || i == ahead.lastIndex },
+                    viewportWidthPx = wPx,
+                    viewportHeightPx = hPx,
+                    paddingFraction = 0.2f,
+                    fallbackZoom = 16.0,
+                    maxAutoZoom = 17.0,
+                )
+            }
+        }
+        val activeCamera = userCamera ?: followCamera ?: fittedCamera
+        val latestCamera by rememberUpdatedState(activeCamera)
 
         val gestureModifier = if (interactive) {
             Modifier.pointerInput(fittedCamera) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    val current = userCamera ?: fittedCamera
+                    val current = userCamera ?: latestCamera
                     userCamera = MapGeoMath.panAndZoomCamera(
                         camera = current,
                         dragX = pan.x,
@@ -548,9 +579,22 @@ actual fun PlatformMapCanvas(
                 PickupChance.LOW -> c.ember
             }
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val polyPoints = route.points
+                val trail = progress?.consumed.orEmpty()
+                if (trail.size >= 2) {
+                    val trailPath = Path()
+                    trail.forEachIndexed { idx, pt ->
+                        val (sx, sy) = MapGeoMath.projectPoint(pt, activeCamera, wPx, hPx)
+                        if (idx == 0) trailPath.moveTo(sx, sy) else trailPath.lineTo(sx, sy)
+                    }
+                    drawPath(
+                        path = trailPath,
+                        color = c.textMuted.copy(alpha = 0.45f),
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                }
+                val polyPoints = progress?.remaining ?: route.points
                 if (polyPoints.size >= 2) {
-                    val focusedColor = routeColor(stops.map { it.first }, c)
+                    val focusedColor = if (progress != null) c.ember else routeColor(stops.map { it.first }, c)
                     val routePath = Path()
                     polyPoints.forEachIndexed { idx, pt ->
                         val (sx, sy) = MapGeoMath.projectPoint(pt, activeCamera, wPx, hPx)
@@ -640,7 +684,11 @@ actual fun PlatformMapCanvas(
                     viewportHeightPx = hPx,
                     size = 32.dp,
                 ) {
-                    RiderPinBadge(online = online)
+                    RiderPinBadge(
+                        online = online,
+                        heading = riderBearing != null,
+                        modifier = Modifier.rotate(riderBearing ?: 0f),
+                    )
                 }
             }
 

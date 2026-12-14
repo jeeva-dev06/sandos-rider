@@ -53,6 +53,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             prefs[KEY_DAILY_GOAL] = next.dailyGoalNet
             prefs[KEY_AUTO_SUNLIGHT] = next.autoSunlightMode
             prefs[KEY_KEEP_SCREEN_ON] = next.keepScreenOnActive
+            prefs[KEY_DEV_ROUTE_SIMULATOR] = next.devRouteSimulator
         }
     }
 
@@ -73,6 +74,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             dailyGoalNet = this[KEY_DAILY_GOAL] ?: defaults.dailyGoalNet,
             autoSunlightMode = this[KEY_AUTO_SUNLIGHT] ?: defaults.autoSunlightMode,
             keepScreenOnActive = this[KEY_KEEP_SCREEN_ON] ?: defaults.keepScreenOnActive,
+            devRouteSimulator = this[KEY_DEV_ROUTE_SIMULATOR] ?: defaults.devRouteSimulator,
         )
     }
 
@@ -91,5 +93,6 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val KEY_DAILY_GOAL = intPreferencesKey("daily_goal_net")
         val KEY_AUTO_SUNLIGHT = booleanPreferencesKey("auto_sunlight_mode")
         val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on_active")
+        val KEY_DEV_ROUTE_SIMULATOR = booleanPreferencesKey("dev_route_simulator")
     }
 }

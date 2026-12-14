@@ -24,7 +24,7 @@ struct SandosRiderApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(
-                versionName: Self.infoValue("CFBundleShortVersionString", fallback: "2.2.0"),
+                versionName: Self.infoValue("CFBundleShortVersionString", fallback: "2.2.1"),
                 defaultApiUrl: Self.defaultApiUrl(),
                 googleMapsApiKey: Self.googleMapsApiKey()
             )

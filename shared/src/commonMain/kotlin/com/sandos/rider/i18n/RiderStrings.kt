@@ -179,6 +179,17 @@ enum class S(val en: String, val ta: String) {
     PERM_FIX("Fix", "சரி பண்ணு"),
     DEV_SERVER_URL("Server URL", "Server URL"),
     DEV_SAVE("Save & reconnect", "Save பண்ணி reconnect"),
+    DEV_SIM_TOGGLE("Dev Route Simulator (Test GPS)", "டெஸ்ட் GPS ரூட் சிமுலேட்டர்"),
+    DEV_SIM_HINT(
+        "Testing only: drives a simulated rider along the real road route and shares it live. Keep OFF on real rides.",
+        "டெஸ்ட்டுக்கு மட்டும்: உண்மையான ரோட்டில் சிமுலேட் ரைடரை ஓட்டி live-ஆ ஷேர் பண்ணும். உண்மையான டெலிவரியில் OFF-ஆ வைங்க.",
+    ),
+    SIM_PLAY("▶ Simulate", "▶ ஓட்டு"),
+    SIM_PAUSE("⏸ Pause", "⏸ நிறுத்து"),
+    SIM_RESET("↺ Reset", "↺ மீண்டும்"),
+    SIM_ROUTING("Routing…", "ரூட் தேடுது…"),
+    SIM_ARRIVED("Arrived", "வந்தாச்சு"),
+    SIM_BADGE("Test GPS", "டெஸ்ட் GPS"),
     DEMO_MODE("Demo Mode", "Demo Mode"),
 
     // --- connectivity / sync

@@ -250,6 +250,8 @@ class RiderLocationService : LifecycleService() {
     }
 
     private fun onLocation(location: Location) {
+        // A dev route simulation is broadcasting its own position: real fixes must not interleave.
+        if (SimulatedGpsGate.active) return
         runCatching {
             (application as SandosRiderApp).container.publishLocation(GeoPoint(location.latitude, location.longitude))
         }

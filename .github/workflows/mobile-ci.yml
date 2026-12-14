@@ -2,9 +2,9 @@ name: SandosRider Mobile CI
 
 on:
   push:
-    branches: [ main, feat/kmp-ios ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, feat/kmp-ios ]
+    branches: [ main ]
 
 jobs:
   android:

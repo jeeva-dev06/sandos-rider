@@ -279,6 +279,15 @@ fun RiderProfileScreen(
                 checked = state.demoMode,
                 onChange = { onAction(RiderAction.SetDemoMode(it)) },
             )
+            if (state.devRouteSimulator) {
+                // Always reachable while ON, so a tester can switch it off without the hidden panel.
+                SettingsToggleRow(
+                    icon = Icons.Rounded.TwoWheeler,
+                    title = tr(S.DEV_SIM_TOGGLE),
+                    checked = true,
+                    onChange = { onAction(RiderAction.SetDevRouteSimulator(it)) },
+                )
+            }
             HairlineDivider()
             Text(
                 text = MapsDiagnostic.formatLine(PlatformConfig.mapsEngineStatus()),
@@ -298,7 +307,12 @@ fun RiderProfileScreen(
         }
 
         if (devUnlocked) {
-            DeveloperPanel(serverUrl = state.serverUrl, onSave = { onAction(RiderAction.SetServerUrl(it)) })
+            DeveloperPanel(
+                serverUrl = state.serverUrl,
+                onSave = { onAction(RiderAction.SetServerUrl(it)) },
+                devRouteSimulator = state.devRouteSimulator,
+                onDevRouteSimulator = { onAction(RiderAction.SetDevRouteSimulator(it)) },
+            )
         }
 
         Text(
@@ -470,7 +484,12 @@ private fun HealthRow(label: String, ok: Boolean, onFix: () -> Unit) {
 }
 
 @Composable
-private fun DeveloperPanel(serverUrl: String, onSave: (String) -> Unit) {
+private fun DeveloperPanel(
+    serverUrl: String,
+    onSave: (String) -> Unit,
+    devRouteSimulator: Boolean,
+    onDevRouteSimulator: (Boolean) -> Unit,
+) {
     val c = SandosTheme.colors
     var url by remember(serverUrl) { mutableStateOf(serverUrl.ifBlank { PlatformConfig.defaultApiUrl }) }
     SandosSurfaceCard(color = c.cardElevated, padding = 16.dp) {
@@ -509,12 +528,19 @@ private fun DeveloperPanel(serverUrl: String, onSave: (String) -> Unit) {
             style = MaterialTheme.typography.labelSmall,
             color = c.textMuted,
         )
+        EmberGradientButton(text = tr(S.DEV_SAVE), height = 48.dp, onClick = { onSave(url.trim()) })
+        HairlineDivider()
+        SettingsToggleRow(
+            icon = Icons.Rounded.TwoWheeler,
+            title = tr(S.DEV_SIM_TOGGLE),
+            checked = devRouteSimulator,
+            onChange = onDevRouteSimulator,
+        )
         Text(
-            text = MapsDiagnostic.formatLine(PlatformConfig.mapsEngineStatus()),
+            text = tr(S.DEV_SIM_HINT),
             style = MaterialTheme.typography.labelSmall,
             color = c.textMuted,
         )
-        EmberGradientButton(text = tr(S.DEV_SAVE), height = 48.dp, onClick = { onSave(url.trim()) })
     }
 }
 

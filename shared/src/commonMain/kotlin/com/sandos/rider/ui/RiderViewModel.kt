@@ -67,6 +67,9 @@ import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryError
 import com.sandos.rider.domain.DeliveryStateMachine
 import com.sandos.rider.domain.MapGeoMath
+import com.sandos.rider.domain.RoadRoute
+import com.sandos.rider.domain.SimLegKind
+import com.sandos.rider.domain.SimulatorLegPlanner
 import com.sandos.rider.domain.NetProfitCalculator
 import com.sandos.rider.domain.RelayCommand
 import com.sandos.rider.domain.RelayError
@@ -85,6 +88,7 @@ import com.sandos.rider.i18n.QuickChat
 import com.sandos.rider.i18n.RiderStrings
 import com.sandos.rider.i18n.S
 import com.sandos.rider.location.AdaptiveLocationPolicy
+import com.sandos.rider.location.DevRouteSimulatorController
 import com.sandos.rider.location.TrackingController
 import com.sandos.rider.location.TrackingMode
 import com.sandos.rider.pdf.StatementExporter
@@ -130,6 +134,8 @@ class RiderViewModel(
     private val voice: VoiceAnnouncer = VoiceAnnouncer.None,
     private val statementExporter: StatementExporter? = null,
     private val locationUpdates: Flow<GeoPoint?> = emptyFlow(),
+    /** Road route source for the dev route simulator; null = backend Google route -> OSRM -> direct. */
+    simulatorRouteFetcher: (suspend (GeoPoint, GeoPoint) -> RoadRoute)? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RiderUiState())
@@ -147,6 +153,22 @@ class RiderViewModel(
     private var paymentsConfigCache: PaymentsConfig? = null
     private var gateNotesKey: String? = null
 
+    /**
+     * Dev Route Simulator: drives a simulated rider along the real road route and pushes each position
+     * through [RiderRepository.sendLocation], exactly like the GPS service does for a real ride.
+     */
+    private val simulator: DevRouteSimulatorController = run {
+        val broadcaster: suspend (com.sandos.rider.data.api.LocationPing) -> Unit = { ping -> repo.sendLocation(ping) }
+        if (simulatorRouteFetcher != null) {
+            DevRouteSimulatorController(viewModelScope, clock, broadcaster, simulatorRouteFetcher)
+        } else {
+            DevRouteSimulatorController(viewModelScope, clock, broadcaster)
+        }
+    }
+    private var simWatchKey: SimWatchKey? = null
+
+    private data class SimWatchKey(val enabled: Boolean, val orderId: String?, val leg: SimLegKind?)
+
     init {
         viewModelScope.launch {
             var previousDemo: Boolean? = null
@@ -158,6 +180,7 @@ class RiderViewModel(
                         darkMode = AutoSunlightResolver.effectiveDarkMode(s.darkMode, s.autoSunlightMode),
                         autoSunlightMode = s.autoSunlightMode,
                         keepScreenOnActive = s.keepScreenOnActive,
+                        devRouteSimulator = s.devRouteSimulator,
                         dailyGoalNet = s.dailyGoalNet,
                         demoMode = s.demoMode,
                         serverUrl = s.serverUrl,
@@ -205,10 +228,35 @@ class RiderViewModel(
             locationUpdates
                 .catch { }
                 .collect { pt ->
-                    if (pt != null && MapGeoMath.isValidPoint(pt)) {
+                    // A running dev simulation owns the rider position until it is stopped.
+                    if (pt != null && MapGeoMath.isValidPoint(pt) && !simulator.isSimulating) {
                         _state.update { it.copy(riderLocation = pt) }
                     }
                 }
+        }
+        viewModelScope.launch {
+            simulator.state.collect { sim ->
+                _state.update {
+                    it.copy(
+                        simulator = sim,
+                        riderLocation = if (sim.active) sim.pose?.point ?: it.riderLocation else it.riderLocation,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            // Auto-stop on toggle OFF, logout, completion / cancel; re-arm from the kitchen when a simulated
+            // pickup becomes en route.
+            _state
+                .map { st ->
+                    SimWatchKey(
+                        enabled = st.isLoggedIn && st.devRouteSimulator,
+                        orderId = st.activeOrder?.id,
+                        leg = SimulatorLegPlanner.legFor(st.delivery?.status ?: st.activeOrder?.status),
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { key -> onSimulatorContext(key) }
         }
     }
 
@@ -239,6 +287,10 @@ class RiderViewModel(
                 refreshAll(userInitiated = true)
             }
             RiderAction.RefreshLocation -> viewModelScope.launch { primeRiderLocation() }
+            is RiderAction.SetDevRouteSimulator -> updateSettings { it.copy(devRouteSimulator = action.enabled) }
+            RiderAction.SimulatorPlayPause -> simulatorPlayPause()
+            RiderAction.SimulatorCycleSpeed -> if (_state.value.devRouteSimulator) simulator.cycleSpeed()
+            RiderAction.SimulatorReset -> simulatorReset()
 
             // delivery lifecycle
             RiderAction.ReachedKitchen -> reachKitchen()
@@ -339,6 +391,84 @@ class RiderViewModel(
         viewModelScope.launch { settings.update(transform) }
     }
 
+    // ------------------------------------------------------------------ dev route simulator
+
+    /** Plan for the focused order's current stage, or null when there is nothing to drive. */
+    private suspend fun simulatorPlan(): com.sandos.rider.domain.SimLegPlan? {
+        val s = _state.value
+        val order = s.activeOrder ?: return null
+        val leg = SimulatorLegPlanner.legFor(s.delivery?.status ?: order.status) ?: return null
+        val gps = if (leg == SimLegKind.TO_KITCHEN) {
+            (if (simulator.isSimulating) s.simulator.pose?.point else null) ?: realLocation() ?: s.riderLocation
+        } else {
+            null
+        }
+        return SimulatorLegPlanner.plan(
+            kind = leg,
+            gps = gps,
+            kitchen = GeoPoint(order.branch.lat, order.branch.lng),
+            drop = GeoPoint(order.drop.lat, order.drop.lng),
+        )
+    }
+
+    private fun simulatorPlayPause() {
+        val s = _state.value
+        if (!s.devRouteSimulator || !s.isLoggedIn || s.activeOrder == null) return
+        val sim = s.simulator
+        val leg = SimulatorLegPlanner.legFor(s.delivery?.status ?: s.activeOrder.status)
+        if (sim.active && sim.leg != null && sim.leg == leg && sim.orderId == s.activeOrder.id && !sim.arrived) {
+            simulator.togglePlay()
+            return
+        }
+        viewModelScope.launch {
+            val plan = simulatorPlan() ?: return@launch
+            simulator.start(plan, _state.value.activeOrder?.id, autoPlay = true)
+        }
+    }
+
+    private fun simulatorReset() {
+        val s = _state.value
+        if (!s.devRouteSimulator || !s.isLoggedIn || s.activeOrder == null) return
+        val sim = s.simulator
+        val leg = SimulatorLegPlanner.legFor(s.delivery?.status ?: s.activeOrder.status) ?: return
+        if (sim.active && sim.leg == leg && sim.orderId == s.activeOrder.id && sim.path.size >= 2 && !sim.loading) {
+            simulator.rewindAndPlay()
+            return
+        }
+        viewModelScope.launch {
+            val plan = simulatorPlan() ?: return@launch
+            simulator.start(plan, _state.value.activeOrder?.id, autoPlay = true)
+        }
+    }
+
+    private fun onSimulatorContext(key: SimWatchKey) {
+        val previous = simWatchKey
+        simWatchKey = key
+        if (!key.enabled || key.orderId == null) {
+            stopSimulator()
+            return
+        }
+        if (previous != null && previous.orderId != key.orderId) {
+            stopSimulator()
+            return
+        }
+        if (previous == null || previous.leg == key.leg) return
+        when {
+            // Pickup confirmed during a simulated ride: show the kitchen -> drop road straight away.
+            key.leg == SimLegKind.TO_DROP && simulator.isSimulating -> viewModelScope.launch {
+                val plan = simulatorPlan() ?: return@launch
+                simulator.start(plan, key.orderId, autoPlay = false)
+            }
+            simulator.isSimulating -> simulator.parkHere()
+        }
+    }
+
+    private fun stopSimulator() {
+        if (!simulator.isSimulating && !_state.value.simulator.active) return
+        simulator.stop()
+        viewModelScope.launch { primeRiderLocation() }
+    }
+
     // ------------------------------------------------------------------ session
 
     private fun restoreSession(s: AppSettings) {
@@ -430,6 +560,7 @@ class RiderViewModel(
             clockTicker?.cancel()
             clockTicker = null
             gateNotesKey = null
+            simulator.stop()
             tracking.apply(TrackingMode.OFF, null)
             tokenStore.clear()
             _state.update {
@@ -444,6 +575,7 @@ class RiderViewModel(
                     message = it.message,
                     shift = ShiftControlsReducer.endBreak(it.shift).state,
                     fuelRatePerKm = it.fuelRatePerKm,
+                    devRouteSimulator = it.devRouteSimulator,
                 )
             }
         } finally {
@@ -1336,7 +1468,15 @@ class RiderViewModel(
         }
     }
 
-    private suspend fun currentLocation(): GeoPoint? = try {
+    /** The rider position used for step stamps: the simulated one while a dev ride owns the GPS. */
+    private suspend fun currentLocation(): GeoPoint? {
+        if (simulator.isSimulating) {
+            _state.value.simulator.pose?.point?.let { return it }
+        }
+        return realLocation()
+    }
+
+    private suspend fun realLocation(): GeoPoint? = try {
         locationProvider()
     } catch (e: CancellationException) {
         throw e
@@ -2026,6 +2166,7 @@ class RiderViewModel(
     }
 
     override fun onCleared() {
+        simulator.stop()
         voice.shutdown()
         super.onCleared()
     }

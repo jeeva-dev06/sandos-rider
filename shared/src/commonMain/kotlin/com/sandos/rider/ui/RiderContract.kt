@@ -30,6 +30,7 @@ import com.sandos.rider.domain.DeliveryError
 import com.sandos.rider.domain.VaultSummary
 import com.sandos.rider.i18n.Lang
 import com.sandos.rider.i18n.QuickChat
+import com.sandos.rider.location.SimulatorUiState
 
 /*
  * The single UI contract between RiderViewModel and every screen.
@@ -129,6 +130,12 @@ data class RiderUiState(
     val keepScreenOnActive: Boolean = true,
     val selectedChartDayIndex: Int? = null,
     val riderLocation: GeoPoint? = null,
+
+    // =========================================================== v2.2.1
+    /** Profile -> Developer: Dev Route Simulator (Test GPS) toggle. */
+    val devRouteSimulator: Boolean = false,
+    /** Live state of the dev route simulator (inactive unless the toggle is on and a ride was started). */
+    val simulator: SimulatorUiState = SimulatorUiState(),
 )
 
 sealed interface StatementExport {
@@ -233,4 +240,13 @@ sealed interface RiderAction {
     data class SelectEarningsDay(val index: Int) : RiderAction
     data object TestVoiceCue : RiderAction
     data object RefreshLocation : RiderAction
+
+    // v2.2.1 dev route simulator (Profile -> Developer -> Dev Route Simulator)
+    data class SetDevRouteSimulator(val enabled: Boolean) : RiderAction
+    /** ▶ Simulate / ⏸ Pause on the active delivery map. */
+    data object SimulatorPlayPause : RiderAction
+    /** 1x -> 3x -> 6x speed chip. */
+    data object SimulatorCycleSpeed : RiderAction
+    /** ↺ Reset: restart the current leg from its start (SANDOS Thoraipakkam when en route). */
+    data object SimulatorReset : RiderAction
 }

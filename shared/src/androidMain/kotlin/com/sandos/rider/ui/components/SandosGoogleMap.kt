@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -44,8 +45,13 @@ import com.sandos.rider.domain.SandosMapStyles
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.OsrmPolylineCodec
+import com.sandos.rider.domain.NavBearing
 import com.sandos.rider.domain.RoadRoute
+import com.sandos.rider.domain.RouteProgress
 import com.sandos.rider.ui.theme.SandosTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /** Native Google Maps is used only when a key was injected at build time (never committed). */
@@ -62,6 +68,22 @@ private fun fitUpdate(points: List<GeoPoint>, paddingPx: Int, singleZoom: Float)
     val builder = LatLngBounds.builder()
     valid.forEach { builder.include(it.toLatLng()) }
     return CameraUpdateFactory.newLatLngBounds(builder.build(), paddingPx)
+}
+
+/** Follow-camera move: the rider plus the road ahead, or a close street zoom for the last few hundred metres. */
+private fun followUpdate(rider: GeoPoint, ahead: List<GeoPoint>, paddingPx: Int): CameraUpdate {
+    val pts = ArrayList<GeoPoint>(ahead.size + 1).apply {
+        add(rider)
+        ahead.forEach { if (MapGeoMath.isValidPoint(it)) add(it) }
+    }
+    val minLat = pts.minOf { it.lat }
+    val maxLat = pts.maxOf { it.lat }
+    val minLng = pts.minOf { it.lng }
+    val maxLng = pts.maxOf { it.lng }
+    val diag = NavBearing.distanceMeters(GeoPoint(minLat, minLng), GeoPoint(maxLat, maxLng))
+    if (pts.size < 2 || diag < 260.0) return CameraUpdateFactory.newLatLngZoom(rider.toLatLng(), 17f)
+    val bounds = LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng))
+    return CameraUpdateFactory.newLatLngBounds(bounds, paddingPx)
 }
 
 /**
@@ -84,6 +106,9 @@ internal fun SandosGoogleMap(
     recenterAlignment: Alignment,
     recenterPadding: PaddingValues,
     onRecenter: (() -> Unit)?,
+    riderBearing: Float? = null,
+    progress: RouteProgress? = null,
+    followRider: Boolean = false,
 ) {
     val c = SandosTheme.colors
     val density = LocalDensity.current
@@ -113,6 +138,26 @@ internal fun SandosGoogleMap(
         runCatching { cameraState.move(fitUpdate(boundPoints, paddingPx, singleZoom)) }
     }
 
+    // Smart follow-camera: glide after the rider (keeping the road ahead visible) until a pan / pinch.
+    val latestRider by rememberUpdatedState(rider)
+    val latestAhead by rememberUpdatedState(progress?.remaining)
+    LaunchedEffect(followRider, userMoved, mapLoaded) {
+        if (!followRider || userMoved || !mapLoaded) return@LaunchedEffect
+        while (true) {
+            val r = latestRider
+            if (r != null) {
+                try {
+                    cameraState.animate(followUpdate(r, latestAhead.orEmpty(), paddingPx), 900)
+                } catch (e: CancellationException) {
+                    ensureActive()
+                } catch (_: Exception) {
+                    // Map not laid out yet; try again on the next beat.
+                }
+            }
+            delay(1_400)
+        }
+    }
+
     val kitchenState = remember { MarkerState(kitchen.toLatLng()) }
     val riderState = remember { MarkerState((rider ?: kitchen).toLatLng()) }
     SideEffect {
@@ -120,10 +165,15 @@ internal fun SandosGoogleMap(
         if (rider != null) riderState.position = rider.toLatLng()
     }
 
-    val routeLatLngs = remember(route) {
-        route.points.filter { MapGeoMath.isValidPoint(it) }.map { it.toLatLng() }
+    val routeLatLngs = remember(route, progress?.remaining) {
+        (progress?.remaining ?: route.points).filter { MapGeoMath.isValidPoint(it) }.map { it.toLatLng() }
     }
-    val lineColor = routeColor(stops.map { it.first }, c)
+    val trailLatLngs = remember(progress?.consumed) {
+        progress?.consumed.orEmpty().filter { MapGeoMath.isValidPoint(it) }.map { it.toLatLng() }
+    }
+    // Live tracking paints the road ahead in Sandos Ember (#FF5722); the travelled trail is dimmed.
+    val lineColor = if (progress != null) c.ember else routeColor(stops.map { it.first }, c)
+    val trailWidth = with(density) { 3.dp.toPx() }
     val glowWidth = with(density) { 9.dp.toPx() }
     val lineWidth = with(density) { 4.dp.toPx() }
     val dash = with(density) { 10.dp.toPx() }
@@ -160,6 +210,17 @@ internal fun SandosGoogleMap(
             onMapClick = { },
             onMapLoaded = { mapLoaded = true },
         ) {
+            if (trailLatLngs.size >= 2) {
+                Polyline(
+                    points = trailLatLngs,
+                    color = c.textMuted.copy(alpha = 0.5f),
+                    width = trailWidth,
+                    jointType = JointType.ROUND,
+                    startCap = RoundCap(),
+                    endCap = RoundCap(),
+                    zIndex = 0.5f,
+                )
+            }
             if (routeLatLngs.size >= 2) {
                 Polyline(
                     points = routeLatLngs,
@@ -217,13 +278,16 @@ internal fun SandosGoogleMap(
             }
 
             if (!compactCorridor && rider != null) {
+                val heading = riderBearing != null
                 MarkerComposable(
-                    online, c.isDark,
+                    online, c.isDark, heading,
                     state = riderState,
                     anchor = Offset(0.5f, 0.5f),
+                    flat = heading,
+                    rotation = riderBearing ?: 0f,
                     zIndex = 5f,
                 ) {
-                    RiderPinBadge(online = online)
+                    RiderPinBadge(online = online, heading = heading)
                 }
             }
         }
@@ -237,7 +301,7 @@ internal fun SandosGoogleMap(
                 expanded = userMoved,
                 onClick = {
                     userMoved = false
-                    if (mapLoaded) {
+                    if (mapLoaded && !followRider) {
                         scope.launch {
                             runCatching { cameraState.animate(fitUpdate(boundPoints, paddingPx, singleZoom), 600) }
                         }

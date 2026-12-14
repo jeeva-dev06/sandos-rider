@@ -91,6 +91,9 @@ import com.sandos.rider.PlatformActions
 import com.sandos.rider.PlatformConfig
 import com.sandos.rider.domain.ActiveRouteHudCalculator
 import com.sandos.rider.domain.RoadRoute
+import com.sandos.rider.domain.RouteProgress
+import com.sandos.rider.domain.SimulatorLegPlanner
+import com.sandos.rider.location.SimulatorUiState
 import com.sandos.rider.data.api.BagColorTag
 import com.sandos.rider.data.api.Branch
 import com.sandos.rider.data.api.Customer
@@ -274,15 +277,36 @@ fun ActiveDeliveryScreen(
         null
     }
     var activeLegRoute by remember(order.id, preKitchenExit) { mutableStateOf<RoadRoute?>(null) }
-    val hudMetrics = remember(preKitchenExit, kitchenPt, dropPt, effectiveRiderPt, order.distanceKm, activeLegRoute) {
-        ActiveRouteHudCalculator.compute(
-            preKitchenExit = preKitchenExit,
-            kitchenPt = kitchenPt,
-            dropPt = dropPt,
-            riderPt = effectiveRiderPt,
-            orderDistanceKm = order.distanceKm,
-            activeLegRoute = activeLegRoute,
-        )
+    var liveProgress by remember(order.id, preKitchenExit) { mutableStateOf<Pair<RouteProgress, RoadRoute>?>(null) }
+    val sim = state.simulator
+    val simLeg = SimulatorLegPlanner.legFor(status)
+    val simOwnsLeg = sim.active && sim.orderId == order.id && sim.leg != null && sim.leg == simLeg
+    val simRoute = remember(simOwnsLeg, sim.path, sim.roadSnapped, sim.routeDurationSeconds) {
+        if (simOwnsLeg && sim.path.size >= 2) {
+            RoadRoute(points = sim.path, durationSeconds = sim.routeDurationSeconds, isRoadSnapped = sim.roadSnapped)
+        } else {
+            null
+        }
+    }
+    val simArrived = simOwnsLeg && sim.arrived
+    val hudMetrics = remember(preKitchenExit, kitchenPt, dropPt, effectiveRiderPt, order.distanceKm, activeLegRoute, liveProgress, simArrived) {
+        val live = liveProgress
+        when {
+            // The simulated ride parks ~15 m short of the pin: the leg is done.
+            simArrived -> ActiveRouteHudCalculator.fromProgress(
+                RouteProgress(dropPt, 0, emptyList(), emptyList(), 0.0, 0.0, 0.0, 0.0, 0.0),
+                null,
+            )
+            live != null -> ActiveRouteHudCalculator.fromProgress(live.first, live.second)
+            else -> ActiveRouteHudCalculator.compute(
+                preKitchenExit = preKitchenExit,
+                kitchenPt = kitchenPt,
+                dropPt = dropPt,
+                riderPt = effectiveRiderPt,
+                orderDistanceKm = order.distanceKm,
+                activeLegRoute = activeLegRoute,
+            )
+        }
     }
     val distKm = hudMetrics.distanceKm
     val etaMins = hudMetrics.etaMinutes
@@ -339,6 +363,9 @@ fun ActiveDeliveryScreen(
                 recenterPadding = PaddingValues(start = 14.dp, bottom = 26.dp),
                 onRecenter = { onAction(RiderAction.RefreshLocation) },
                 onActiveRouteChanged = { activeLegRoute = it },
+                liveTracking = true,
+                simulatedRoute = simRoute,
+                onLiveProgress = { progress, leg -> liveProgress = progress?.let { it to leg } },
             )
 
             Box(
@@ -398,6 +425,21 @@ fun ActiveDeliveryScreen(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+            }
+
+            // Dev Route Simulator bar: below the HUD pill, clear of the SOS shield, Recenter and Navigate.
+            if (state.devRouteSimulator && (simLeg != null || simOwnsLeg)) {
+                DevSimulatorBar(
+                    sim = sim,
+                    ownsLeg = simOwnsLeg,
+                    onPlayPause = { onAction(RiderAction.SimulatorPlayPause) },
+                    onSpeed = { onAction(RiderAction.SimulatorCycleSpeed) },
+                    onReset = { onAction(RiderAction.SimulatorReset) },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 14.dp, top = 62.dp),
+                )
             }
 
             // Floating 1-Tap Navigate FAB
@@ -1265,4 +1307,68 @@ private fun ActiveDeliveryStage1BPreview() {
             )
         }
     }
+}
+
+/**
+ * Compact floating controls of the Dev Route Simulator (Profile -> Developer -> Dev Route Simulator):
+ * ▶ Simulate / ⏸ Pause, the 1x · 3x · 6x speed chip and ↺ Reset.
+ */
+@Composable
+private fun DevSimulatorBar(
+    sim: SimulatorUiState,
+    ownsLeg: Boolean,
+    onPlayPause: () -> Unit,
+    onSpeed: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = SandosTheme.colors
+    val playing = ownsLeg && sim.playing
+    Row(
+        modifier = modifier
+            .softShadow(4.dp, RiderPillShape)
+            .clip(RiderPillShape)
+            .background(c.card.copy(alpha = 0.95f))
+            .border(1.dp, c.amber.copy(alpha = 0.6f), RiderPillShape)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = tr(S.SIM_BADGE),
+            style = MaterialTheme.typography.labelSmall,
+            color = c.amber,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 4.dp, end = 2.dp),
+        )
+        SimChip(
+            text = when {
+                ownsLeg && sim.loading -> tr(S.SIM_ROUTING)
+                ownsLeg && sim.arrived -> tr(S.SIM_ARRIVED)
+                playing -> tr(S.SIM_PAUSE)
+                else -> tr(S.SIM_PLAY)
+            },
+            filled = !playing,
+            onClick = onPlayPause,
+        )
+        SimChip(text = sim.speed.label, filled = false, onClick = onSpeed)
+        SimChip(text = tr(S.SIM_RESET), filled = false, onClick = onReset)
+    }
+}
+
+@Composable
+private fun SimChip(text: String, filled: Boolean, onClick: () -> Unit) {
+    val c = SandosTheme.colors
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = if (filled) c.onEmber else c.textPrimary,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RiderPillShape)
+            .background(if (filled) c.ember else c.cardSunken)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    )
 }
