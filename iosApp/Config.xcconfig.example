@@ -1,5 +1,6 @@
 // Copy to iosApp/Config.xcconfig and fill in your local Google Maps iOS SDK key (optional).
 // Never commit Config.xcconfig with a real key.
 // When GOOGLE_MAPS_API_KEY is empty, SandosRider renders natively using Apple MapKit.
+// To use Google Maps, also generate the project with: SANDOS_ENABLE_GOOGLE_MAPS=YES xcodegen generate
 GOOGLE_MAPS_API_KEY =
 SANDOS_DEFAULT_API_URL = https:/$()/sandos-backend.onrender.com

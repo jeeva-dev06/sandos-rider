@@ -5,9 +5,11 @@ import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.domain.MapDefaults
 import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.ui.components.TacticalStopMarker
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import platform.CoreLocation.CLLocationCoordinate2D
 import platform.CoreLocation.CLLocationCoordinate2DMake
@@ -23,6 +25,9 @@ import platform.MapKit.MKOverlayRenderer
 import platform.MapKit.MKPointAnnotation
 import platform.MapKit.MKPolyline
 import platform.MapKit.MKPolylineRenderer
+import platform.MapKit.addOverlay
+import platform.MapKit.overlays
+import platform.MapKit.removeOverlays
 import platform.UIKit.UIColor
 import platform.UIKit.UIEdgeInsetsMake
 import platform.UIKit.UIUserInterfaceStyle
@@ -215,10 +220,11 @@ internal object AppleMapKitFactory : IosMapViewFactory {
         val validRoute = routePoints.filter { MapGeoMath.isValidPoint(it) }
         if (validRoute.size >= 2) {
             memScoped {
-                val coords = allocArray<CLLocationCoordinate2D>(validRoute.size)
-                validRoute.forEachIndexed { index, pt ->
-                    coords[index].latitude = pt.lat
-                    coords[index].longitude = pt.lng
+                val coords: CPointer<CLLocationCoordinate2D> = allocArray<CLLocationCoordinate2D>(validRoute.size)
+                validRoute.forEachIndexed { index: Int, pt: GeoPoint ->
+                    val slot: CLLocationCoordinate2D = coords[index]
+                    slot.latitude = pt.lat
+                    slot.longitude = pt.lng
                 }
                 val polyline = MKPolyline.polylineWithCoordinates(coords, count = validRoute.size.toULong())
                 mapView.addOverlay(polyline)

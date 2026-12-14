@@ -1,0 +1,11 @@
+# Included by project.yml only when SANDOS_ENABLE_GOOGLE_MAPS=YES.
+packages:
+  GoogleMaps:
+    url: https://github.com/googlemaps/ios-maps-sdk
+    from: "10.0.0"
+
+targets:
+  SandosRider:
+    dependencies:
+      - package: GoogleMaps
+        product: GoogleMaps
