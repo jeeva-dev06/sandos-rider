@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.screens
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.ui.components.OrderTokenText
 import com.sandos.rider.ui.components.OrderNoteLine
 import com.sandos.rider.ui.components.OrderKindBadge
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.Umbrella
@@ -296,7 +298,7 @@ fun RiderHomeScreen(
                         .border(1.dp, c.crimson.copy(alpha = 0.5f), CircleShape)
                         .clickable {
                             onAction(RiderAction.TriggerSos)
-                            val phone = state.rider?.managerPhone?.ifBlank { null } ?: "112"
+                            val phone = state.rider?.managerPhone?.ifBlank { null } ?: BrandConfig.EMERGENCY_PHONE
                             PlatformActions.dialPhone(phone)
                         },
                     contentAlignment = Alignment.Center,
@@ -371,6 +373,13 @@ fun RiderHomeScreen(
                     item {
                         Box(Modifier.padding(horizontal = 16.dp)) {
                             CompactBanner(tr(S.NETWORK_OFFLINE), Icons.Rounded.WifiOff, c.amber, c.amberSoft)
+                        }
+                    }
+                }
+                if (state.serverWaking) {
+                    item {
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            CompactBanner(tr(S.SERVER_WAKING), Icons.Rounded.HourglassTop, c.amber, c.amberSoft)
                         }
                     }
                 }
@@ -547,7 +556,7 @@ fun resolveHomeNavigationTarget(
     kitchenPoint: GeoPoint = MapGeoMath.sanitizePoint(branch?.lat, branch?.lng),
 ): Pair<GeoPoint, String> {
     if (activeOrder == null) {
-        return kitchenPoint to (branch?.name ?: "Sandos Thoraipakkam")
+        return kitchenPoint to (branch?.name ?: BrandConfig.FALLBACK_KITCHEN_NAME)
     }
     val preKitchen = activeOrder.status == OrderStatus.ASSIGNED || activeOrder.status == OrderStatus.AT_KITCHEN
     val target = if (preKitchen) {
@@ -555,17 +564,17 @@ fun resolveHomeNavigationTarget(
     } else {
         MapGeoMath.sanitizePoint(activeOrder.drop.lat, activeOrder.drop.lng, kitchenPoint)
     }
-    val label = if (preKitchen) (branch?.name ?: "Sandos Thoraipakkam") else activeOrder.customer.name
+    val label = if (preKitchen) (branch?.name ?: BrandConfig.FALLBACK_KITCHEN_NAME) else activeOrder.customer.name
     return target to label
 }
 
 fun shortBranchLabel(name: String?, area: String?): String {
     val cleanArea = area?.trim().orEmpty()
-    val cleanName = name?.trim().orEmpty().removePrefix("Sandos ").trim()
+    val cleanName = name?.trim().orEmpty().removePrefix(BrandConfig.BRANCH_NAME_PREFIX).trim()
     return when {
         cleanName.isNotBlank() -> cleanName
         cleanArea.isNotBlank() -> cleanArea
-        else -> "Thoraipakkam"
+        else -> BrandConfig.FALLBACK_KITCHEN_AREA
     }
 }
 

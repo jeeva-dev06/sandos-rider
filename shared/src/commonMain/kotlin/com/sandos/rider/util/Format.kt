@@ -2,6 +2,7 @@ package com.sandos.rider.util
 
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -64,12 +65,37 @@ object Format {
     fun minutesCeil(totalSeconds: Int): Int = ((totalSeconds.coerceAtLeast(0) + 59) / 60).coerceAtLeast(1)
 
     /** 7:42 PM */
-    fun timeOfDay(epochMs: Long): String {
-        val dt = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(TimeZone.currentSystemDefault())
+    fun timeOfDay(epochMs: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+        val dt = Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(zone)
         val hour12 = if (dt.hour % 12 == 0) 12 else dt.hour % 12
         val min = dt.minute.toString().padStart(2, '0')
         val amPm = if (dt.hour < 12) "AM" else "PM"
         return "$hour12:$min $amPm"
+    }
+
+    /**
+     * A booked slot as compactly as it reads on one 360 dp line: "12:30 PM" today, "Tomorrow 12:30 PM" (EN) /
+     * "நாளை 12:30 PM" (TA) the next day, else "18 Dec 12:30 PM" (EN) / "18/12 12:30 PM" (TA, no month names).
+     */
+    fun slot(
+        slotMs: Long,
+        nowMs: Long,
+        tomorrow: String,
+        numericDate: Boolean,
+        /** An IANA zone id ("Asia/Kolkata"); null = the device's zone. */
+        zoneId: String? = null,
+    ): String {
+        val zone = zoneId?.let { TimeZone.of(it) } ?: TimeZone.currentSystemDefault()
+        val time = timeOfDay(slotMs, zone)
+        val slotDate = Instant.fromEpochMilliseconds(slotMs).toLocalDateTime(zone).date
+        val today = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(zone).date
+        val days = today.daysUntil(slotDate)
+        return when {
+            days <= 0 -> time
+            days == 1 -> "$tomorrow $time"
+            numericDate -> "${slotDate.dayOfMonth}/${slotDate.monthNumber} $time"
+            else -> "${slotDate.dayOfMonth} ${MONTHS_SHORT.getOrElse(slotDate.monthNumber - 1) { "Jan" }} $time"
+        }
     }
 
     /** 12 Dec */

@@ -241,7 +241,7 @@ internal object AppleMapKitFactory : IosMapViewFactory, IosLiveRouteRenderer {
         mapView.addAnnotation(
             SandosMapAnnotation(SandosMapAnnotation.Kind.KITCHEN).apply {
                 setCoordinate(CLLocationCoordinate2DMake(safeKitchen.lat, safeKitchen.lng))
-                setTitle("Sandos")
+                setTitle(BrandConfig.BRAND_NAME)
             },
         )
 

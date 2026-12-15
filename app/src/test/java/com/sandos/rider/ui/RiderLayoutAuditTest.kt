@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isRoot
@@ -151,6 +152,8 @@ class RiderLayoutAuditTest(private val viewport: Viewport) {
             check(n.dpRect(density).right <= screen.right + 0.5f) { "$stage: token '${n.label()}' runs off the screen" }
         }
 
+        auditKindBadges(stage)
+
         // Body controls are clipped by the scroll area, never drawn under the dock.
         for (tag in listOf(RiderTestTags.CALL_CUSTOMER, RiderTestTags.QUICK_COMM)) {
             if (present(tag)) {
@@ -162,6 +165,28 @@ class RiderLayoutAuditTest(private val viewport: Viewport) {
 
         auditTabs(stage)
         auditGeneric(stage)
+    }
+
+    /** Every order-kind badge ("Pre-order · Tomorrow 12:30 PM", Tamil included) is one whole line on screen. */
+    private fun auditKindBadges(stage: String) {
+        val screenRight = rule.onRoot().fetchSemanticsNode().dpRect(density).right
+        rule.onAllNodesWithTag(RiderTestTags.ORDER_KIND_BADGE, useUnmergedTree = true).fetchSemanticsNodes().forEach { badge ->
+            val texts = mutableListOf<SemanticsNode>()
+            fun walk(n: SemanticsNode) {
+                if (n.textLayout() != null) texts += n
+                n.children.forEach(::walk)
+            }
+            walk(badge)
+            check(texts.isNotEmpty()) { "$stage: kind badge has no text" }
+            texts.forEach { n ->
+                val t = n.textLayout()!!
+                check(t.fitsOnOneLine() && n.notClippedHorizontally()) {
+                    "$stage: kind badge '${n.label()}' wraps or clips (text ${t.multiParagraph.maxIntrinsicWidth}px in ${t.size})"
+                }
+            }
+            val r = badge.dpRect(density)
+            check(r.isEmpty || r.right <= screenRight + 0.5f) { "$stage: kind badge '${badge.label()}' ${r.fmt()} runs off the screen" }
+        }
     }
 
     // ------------------------------------------------------------ Other screens
@@ -180,6 +205,7 @@ class RiderLayoutAuditTest(private val viewport: Viewport) {
             }
         }
         check(present(RiderTestTags.ORDER_KIND_BADGE)) { "Home: the pre-order offer shows no Scheduled / Pre-order badge" }
+        auditKindBadges("Home")
 
         for (tab in listOf(S.TAB_CASH, S.TAB_EARNINGS, S.TAB_PROFILE, S.TAB_HOME)) {
             rule.onNodeWithContentDescription(RiderStrings.get(viewport.lang, tab), useUnmergedTree = true).performClick()
@@ -195,6 +221,7 @@ class RiderLayoutAuditTest(private val viewport: Viewport) {
         auditGeneric("Offer sheet")
         check(present(RiderTestTags.SLIDE_BAR) || present(RiderTestTags.ORDER_KIND_BADGE)) { "Offer sheet: not rendered" }
         check(present(RiderTestTags.ORDER_KIND_BADGE)) { "Offer sheet: pre-order offer has no badge" }
+        auditKindBadges("Offer sheet")
         failOnProblems()
     }
 

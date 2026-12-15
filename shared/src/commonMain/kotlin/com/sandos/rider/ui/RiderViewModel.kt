@@ -65,7 +65,9 @@ import com.sandos.rider.domain.DailyGoalCalculator
 import com.sandos.rider.domain.DeliveryCommand
 import com.sandos.rider.domain.DeliveryContext
 import com.sandos.rider.domain.DeliveryError
+import com.sandos.rider.domain.ColdStartPolicy
 import com.sandos.rider.domain.DeliveryStateMachine
+import com.sandos.rider.domain.ServerWakeUp
 import com.sandos.rider.domain.MapGeoMath
 import com.sandos.rider.domain.OrderKind
 import com.sandos.rider.domain.RoadRoute
@@ -145,6 +147,9 @@ class RiderViewModel(
     private val repo: RiderRepository get() = repositories.value
 
     private var messageCounter = 0L
+
+    /** Cold-start handling for a sleeping backend host (startup, login, going online). */
+    private val wakeUp = ServerWakeUp(clock)
     private var offerTicker: Job? = null
     private var sessionChecked = false
     private var loggingOut = false
@@ -490,7 +495,7 @@ class RiderViewModel(
         _state.update { it.copy(isLoggedIn = true, rider = rider) }
         viewModelScope.launch {
             primeRiderLocation()
-            refreshAll(userInitiated = false)
+            refreshAll(userInitiated = false, wakeServer = true)
         }
     }
 
@@ -498,12 +503,13 @@ class RiderViewModel(
         if (_state.value.auth.loading) return
         _state.update { it.copy(auth = it.auth.copy(loading = true, error = null, phone = phone)) }
         viewModelScope.launch {
-            when (val r = repo.requestOtp(phone)) {
+            val repository = repo
+            when (val r = withWakeUp(repository) { repository.requestOtp(phone) }) {
                 is RiderResult.Success -> _state.update {
                     it.copy(auth = it.auth.copy(otpSent = true, phone = phone, devOtp = r.data.devOtp, loading = false, error = null))
                 }
                 is RiderResult.Failure -> _state.update {
-                    it.copy(auth = it.auth.copy(loading = false, error = errorText(r.error)))
+                    it.copy(auth = it.auth.copy(loading = false, error = wakeAwareErrorText(r.error)))
                 }
             }
         }
@@ -514,10 +520,10 @@ class RiderViewModel(
         _state.update { it.copy(auth = it.auth.copy(loading = true, error = null)) }
         viewModelScope.launch {
             val r = repo
-            when (val result = call(r)) {
+            when (val result = withWakeUp(r) { call(r) }) {
                 is RiderResult.Success -> onLoginSuccess(result.data, demo = r.isDemo)
                 is RiderResult.Failure -> _state.update {
-                    it.copy(auth = it.auth.copy(loading = false, error = errorText(result.error)))
+                    it.copy(auth = it.auth.copy(loading = false, error = wakeAwareErrorText(result.error)))
                 }
             }
         }
@@ -592,10 +598,11 @@ class RiderViewModel(
 
     // ------------------------------------------------------------------ refresh
 
-    private suspend fun refreshAll(userInitiated: Boolean) {
+    /** @param wakeServer startup: wait out a cold-starting backend on the first call before the rest. */
+    private suspend fun refreshAll(userInitiated: Boolean, wakeServer: Boolean = false) {
         val r = repo
         val errors = listOfNotNull(
-            refreshEarnings(r),
+            refreshEarnings(r, wakeServer = wakeServer),
             refreshCashShift(r),
             refreshActiveOrders(r),
         )
@@ -603,12 +610,20 @@ class RiderViewModel(
         refreshKitchenPulse(r)
         updateTracking()
         val error = errors.firstOrNull { it == RiderError.Unauthorized } ?: errors.firstOrNull() ?: return
+        if (wakeServer && !r.isDemo && ColdStartPolicy.isWakeable(error, connectivity.value)) {
+            toast(S.SERVER_WAKE_SLOW, isError = true)
+            return
+        }
         if (error == RiderError.Unauthorized || userInitiated || error == RiderError.Network) handleFailure(error)
     }
 
     /** @param keepIfBehind trips count the optimistic local value already reflects; a staler server read is ignored. */
-    private suspend fun refreshEarnings(r: RiderRepository, keepIfBehind: Boolean = false): RiderError? =
-        when (val result = r.earnings()) {
+    private suspend fun refreshEarnings(
+        r: RiderRepository,
+        keepIfBehind: Boolean = false,
+        wakeServer: Boolean = false,
+    ): RiderError? =
+        when (val result = if (wakeServer) withWakeUp(r) { r.earnings() } else r.earnings()) {
             is RiderResult.Success -> {
                 _state.update { s ->
                     val local = s.earnings
@@ -699,7 +714,9 @@ class RiderViewModel(
         _state.update { it.copy(dutyBusy = true) }
         viewModelScope.launch {
             val r = repo
-            when (val result = r.setDuty(goOnline, rider.branch.id)) {
+            // Going online is often the first call of a demo: wait out a cold-starting server instead of failing.
+            val call = suspend { r.setDuty(goOnline, rider.branch.id) }
+            when (val result = if (goOnline) withWakeUp(r, call) else call()) {
                 is RiderResult.Success -> {
                     val duty = result.data.status
                     _state.update {
@@ -733,7 +750,11 @@ class RiderViewModel(
                 }
                 is RiderResult.Failure -> {
                     _state.update { it.copy(dutyBusy = false) }
-                    handleFailure(result.error)
+                    if (goOnline && !r.isDemo && ColdStartPolicy.isWakeable(result.error, connectivity.value)) {
+                        toast(S.SERVER_WAKE_SLOW, isError = true)
+                    } else {
+                        handleFailure(result.error)
+                    }
                 }
             }
         }
@@ -2277,6 +2298,27 @@ class RiderViewModel(
         val message = UiMessage(id = clock() + messageCounter, text = text, isError = isError)
         _state.update { it.copy(message = message) }
     }
+
+    /** Runs [call], waiting out a cold-starting backend with a calm "waking up" notice (never in demo mode). */
+    private suspend fun <T> withWakeUp(r: RiderRepository, call: suspend () -> RiderResult<T>): RiderResult<T> =
+        if (r.isDemo) {
+            call()
+        } else {
+            wakeUp.run(
+                repo = r,
+                deviceOnline = { connectivity.value },
+                onWaking = { waking -> _state.update { it.copy(serverWaking = waking) } },
+                call = call,
+            )
+        }
+
+    /** A server that never woke up reads as "still starting", not as "no network" (the phone is online). */
+    private fun wakeAwareErrorText(error: RiderError): String =
+        if (!repo.isDemo && ColdStartPolicy.isWakeable(error, connectivity.value)) {
+            RiderStrings.get(_state.value.lang, S.SERVER_WAKE_SLOW)
+        } else {
+            errorText(error)
+        }
 
     private fun errorText(error: RiderError): String {
         val lang = _state.value.lang

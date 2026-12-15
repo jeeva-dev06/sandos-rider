@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.screens
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.domain.MapsDiagnostic
 
 import androidx.compose.animation.AnimatedVisibility
@@ -64,6 +65,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -263,6 +267,22 @@ fun RiderLoginScreen(
                     }
                 }
 
+                // A cold-starting backend: a calm notice while the app retries (no error, the button keeps spinning).
+                if (state.serverWaking) {
+                    Text(
+                        text = tr(S.SERVER_WAKING),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.amberSoft)
+                            .border(1.dp, c.amber.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.amber,
+                    )
+                }
+
                 state.auth.error?.let { err ->
                     Text(
                         text = err,
@@ -293,7 +313,7 @@ fun RiderLoginScreen(
 
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "Sandos Rider v${PlatformConfig.versionName}",
+                text = "${BrandConfig.APP_NAME} v${PlatformConfig.versionName}",
                 modifier = Modifier
                     .fillMaxWidth()
                     // Hidden developer gesture (5 quick taps): a plain tap detector, not a button, so screen

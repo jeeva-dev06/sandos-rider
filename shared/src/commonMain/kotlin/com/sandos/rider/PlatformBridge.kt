@@ -25,8 +25,8 @@ import com.sandos.rider.ui.components.TacticalStopMarker
 object PlatformConfig {
     var versionName: String = "2.2.1"
     var defaultApiUrl: String = "http://192.168.1.6:8000"
-    var sandosUpiVpa: String = "sandos.thoraipakkam@okicici"
-    var sandosUpiName: String = "Sandos Thoraipakkam"
+    var sandosUpiVpa: String = BrandConfig.DEFAULT_UPI_VPA
+    var sandosUpiName: String = BrandConfig.DEFAULT_UPI_PAYEE_NAME
     var debugBuild: Boolean = false
     var fallbackEngine: MapsEngineKind = MapsEngineKind.OPEN_STREET_MAP
     var googleMapsEnabled: Boolean = false

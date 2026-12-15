@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.PlatformActions
 
 import androidx.compose.animation.core.RepeatMode
@@ -76,7 +77,7 @@ fun ReturnToKitchenPulseCard(pulse: KitchenReturnPulse, modifier: Modifier = Mod
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "${tr(S.PULSE_TITLE)} · ${pulse.branchName.removePrefix("Sandos ").trim()}",
+                    "${tr(S.PULSE_TITLE)} · ${pulse.branchName.removePrefix(BrandConfig.BRANCH_NAME_PREFIX).trim()}",
                     style = MaterialTheme.typography.titleSmall,
                     color = c.textSecondary,
                 )

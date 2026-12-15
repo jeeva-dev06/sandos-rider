@@ -431,7 +431,7 @@ class IosStatementExporter : StatementExporter {
         }
         val rows = StatementPdfContent.rows(statement, lang)
         val body = buildString {
-            appendLine("Sandos Rider — Monthly Statement (${statement.monthLabel})")
+            appendLine("${BrandConfig.APP_NAME} — Monthly Statement (${statement.monthLabel})")
             appendLine()
             rows.forEach { r -> appendLine("${r.label}: ${r.value}") }
         }

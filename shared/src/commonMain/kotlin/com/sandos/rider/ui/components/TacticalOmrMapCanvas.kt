@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import com.sandos.rider.BrandConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,8 +43,8 @@ data class TacticalStopMarker(
 fun TacticalOmrMapCanvas(
     modifier: Modifier = Modifier,
     online: Boolean = true,
-    kitchenLat: Double = 12.9416,
-    kitchenLng: Double = 80.2362,
+    kitchenLat: Double = BrandConfig.FALLBACK_KITCHEN_LAT,
+    kitchenLng: Double = BrandConfig.FALLBACK_KITCHEN_LNG,
     riderLat: Double? = null,
     riderLng: Double? = null,
     stops: List<TacticalStopMarker> = emptyList(),

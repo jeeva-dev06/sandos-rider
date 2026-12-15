@@ -36,7 +36,7 @@ import java.io.IOException
 
 /**
  * A stateful stand-in for sandos-backend `main` (f98ceab) as the rider app sees it: the `/api/v1/rider/...` REST
- * endpoints answer with the backend's exact snake_case schemas (`RiderOrderOut`, `OfferOut`, `DutyOut`,
+ * endpoints answer with the backend's exact snake_case schemas (bcaf553, unless [legacyServer]) (`RiderOrderOut`, `OfferOut`, `DutyOut`,
  * `CashShiftOut`, `EarningsOut`, `LoginOut`) and follow its rules:
  *
  * - every step (at-kitchen, pickup, arrived, deliver) is deduplicated on `client_event_id`;
@@ -66,8 +66,11 @@ class FakeSandosBackend(private val clock: () -> Long) {
         val placedAt: Long,
         val promisedBy: Long,
         val pin: String,
-        /** Not in the backend's rider view today; sent only when a test opts in (forward compatibility). */
-        val orderType: String? = null,
+        /** bcaf553 `order_type`: STANDARD (cooked now), SCHEDULED (a later slot) or BULK (catering). */
+        val orderType: String = "STANDARD",
+        /** bcaf553 `scheduled_for`: the booked slot (epoch ms); null for an order cooked now. */
+        val scheduledFor: Long? = null,
+        /** Not in the backend's rider view; sent only when a test opts in (forward compatibility). */
         val instructions: String? = null,
         val customerName: String = "Meena Raghavan",
         val area: String = "Perungudi",
@@ -82,6 +85,8 @@ class FakeSandosBackend(private val clock: () -> Long) {
         var arrivedDropAt: Long? = null
         var deliveredAt: Long? = null
         var paidOnline: Boolean = false
+        /** bcaf553 `kitchen_queue`: ACTIVE, or UPCOMING while a scheduled order waits for its prep time. */
+        var kitchenQueue: String = "ACTIVE"
         var waitPay: Int = 0
         val codDue: Int get() = if (cod && !paidOnline) total else 0
     }
@@ -93,8 +98,25 @@ class FakeSandosBackend(private val clock: () -> Long) {
     val orders = linkedMapOf<String, Order>()
     private val claimedEvents = mutableMapOf<String, JsonObject>()
 
+    /**
+     * An older backend (before bcaf553) that sends no `order_type`, `scheduled_for` or `kitchen_queue`: the app must
+     * still recognise a pre-order by its `#P-` token.
+     */
+    var legacyServer: Boolean = false
+
     /** Every request fails like a dead network while true. */
     @Volatile var networkDown: Boolean = false
+
+    /**
+     * A sleeping free-tier host (Render): until this clock time every request, the health probes included, gets the
+     * host gateway's 503 (or, with [asleepTimesOut], hangs until the client times out) instead of reaching the app.
+     */
+    var asleepUntil: Long = 0
+    var asleepTimesOut: Boolean = false
+
+    /** Requests that hit the sleeping host. */
+    var coldHits: Int = 0
+        private set
 
     /** Razorpay reports the doorstep QR as paid once this many status polls have been answered. */
     var upiPaidAfterPolls: Int = 2
@@ -216,7 +238,11 @@ class FakeSandosBackend(private val clock: () -> Long) {
         put("bag_color", JsonNull)
         put("building_key", "bk-${o.id}")
         put("payout_breakdown", JsonNull)
-        o.orderType?.let { put("order_type", it) }
+        if (!legacyServer) {
+            put("order_type", o.orderType)
+            put("scheduled_for", o.scheduledFor.json())
+            put("kitchen_queue", o.kitchenQueue)
+        }
         o.instructions?.let { put("delivery_instructions", it) }
     }
 
@@ -300,7 +326,18 @@ class FakeSandosBackend(private val clock: () -> Long) {
         val path = request.url.encodedPath
         val body = request.bodyJson()
         if (networkDown) throw IOException("network down")
+        if (clock() < asleepUntil) {
+            coldHits++
+            if (asleepTimesOut) throw IOException("timeout: the host is still booting")
+            return respond("Service Unavailable", HttpStatusCode.ServiceUnavailable, headersOf(HttpHeaders.ContentType, "text/html"))
+        }
         calls += Call(request.method.value, path, body)
+
+        // The health probes are public, like the backend's.
+        if (path == "/health") return ok(buildJsonObject { put("status", "ok") })
+        if (path == "/api/v1/health/deep") {
+            return ok(buildJsonObject { put("status", "ok"); put("database", "ok"); put("version", "4.6.1") })
+        }
 
         val authRoute = path.startsWith("/api/v1/rider/auth/")
         if (!authRoute && request.headers[HttpHeaders.Authorization] != "Bearer at-301") {

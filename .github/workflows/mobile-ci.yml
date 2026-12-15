@@ -22,9 +22,32 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      # Optional: with a GOOGLE_MAPS_API_KEY repository secret the APK gets Google Maps; without it, the app uses
+      # its built-in street map. The key goes through an environment variable straight into the (gitignored)
+      # local.properties of this runner: it is never echoed or committed.
+      - name: Configure optional Google Maps key
+        env:
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+        run: |
+          if [ -n "$GOOGLE_MAPS_API_KEY" ]; then
+            printf 'GOOGLE_MAPS_API_KEY=%s\n' "$GOOGLE_MAPS_API_KEY" >> local.properties
+            echo "Google Maps key configured."
+          else
+            echo "No Google Maps key secret: building with the built-in street map."
+          fi
+
       - name: Run unit tests, lint, and debug APK build
         run: |
           ./gradlew :shared:compileCommonMainKotlinMetadata testDebugUnitTest lintDebug assembleDebug --no-daemon -Djava.net.preferIPv4Stack=true
+
+      # One-click install for demos: Actions -> this run -> Artifacts -> sandos-rider-debug-apk.
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sandos-rider-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error
 
   ios:
     name: iOS KMP Framework & Xcode Simulator Build

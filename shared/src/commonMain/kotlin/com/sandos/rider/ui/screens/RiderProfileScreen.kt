@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.screens
 
+import com.sandos.rider.BrandConfig
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -321,7 +322,7 @@ fun RiderProfileScreen(
         }
 
         Text(
-            text = "Sandos Rider v${PlatformConfig.versionName}",
+            text = "${BrandConfig.APP_NAME} v${PlatformConfig.versionName}",
             modifier = Modifier
                 .fillMaxWidth()
                 // Hidden developer gesture (5 quick taps): a plain tap detector, not an announced button.
@@ -388,7 +389,7 @@ private fun RiderScorecardHero(rider: RiderProfile) {
                 Text("+91 ${rider.phone.removePrefix("+91")}", style = SandosTheme.numeric.small, color = c.textSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     IntelligencePill(rider.id, c.textSecondary, c.cardSunken, borderColor = c.hairline)
-                    val branchShort = rider.branch.name.removePrefix("Sandos ").trim().ifBlank { rider.branch.area }
+                    val branchShort = rider.branch.name.removePrefix(BrandConfig.BRANCH_NAME_PREFIX).trim().ifBlank { rider.branch.area }
                     IntelligencePill(branchShort, c.ember, c.emberSoft, numeric = false)
                 }
             }

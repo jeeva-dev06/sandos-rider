@@ -1,5 +1,6 @@
 package com.sandos.rider.i18n
 
+import com.sandos.rider.BrandConfig
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
@@ -21,7 +22,7 @@ val LocalLang = compositionLocalOf { Lang.EN }
  */
 enum class S(val en: String, val ta: String) {
     // --- brand / common
-    APP_NAME("Sandos Rider", "Sandos Rider"),
+    APP_NAME(BrandConfig.APP_NAME, BrandConfig.APP_NAME),
     LANG_TOGGLE("EN | த", "EN | த"),
     OK("OK", "சரி"),
     CANCEL("Cancel", "வேண்டாம்"),
@@ -202,9 +203,16 @@ enum class S(val en: String, val ta: String) {
     ORDER_KIND_BULK("Bulk", "மொத்த ஆர்டர்"),
     ORDER_SLOT("Slot %s", "நேரம் %s"),
     ORDER_ITEMS("%d items", "%d பொருட்கள்"),
+    SLOT_TOMORROW("Tomorrow", "நாளை"),
+    KITCHEN_UPCOMING("Kitchen starts later", "சமையல் பின்னர் தொடங்கும்"),
 
     // --- connectivity / sync
     NETWORK_OFFLINE("No network. Actions will sync automatically.", "Network இல்ல. அப்புறம் தானா sync ஆகும்."),
+    SERVER_WAKING("Waking up dispatch server…", "Dispatch server-ஐ எழுப்புறோம்…"),
+    SERVER_WAKE_SLOW(
+        "The dispatch server is still starting. Please try again in a minute.",
+        "Dispatch server இன்னும் start ஆகுது. ஒரு நிமிஷம் கழிச்சு மறுபடியும் try பண்ணுங்க.",
+    ),
     PENDING_SYNC("%d action(s) waiting to sync", "%d action sync-க்கு காத்திருக்கு"),
 
     // --- errors (DeliveryError mapping)
@@ -218,8 +226,8 @@ enum class S(val en: String, val ta: String) {
     ERR_GENERIC("Something went wrong. Try again.", "ஏதோ தப்பு ஆயிடுச்சு. மறுபடி try பண்ணுங்க."),
 
     // --- notifications (location service)
-    NOTIF_TRACKING_ACTIVE("Sandos Rider · Online · Tracking active delivery", "Sandos Rider · ஆன்லைன் · Delivery track ஆகுது"),
-    NOTIF_TRACKING_IDLE("Sandos Rider · Online · Waiting for orders", "Sandos Rider · ஆன்லைன் · Order-க்கு காத்திருக்கு"),
+    NOTIF_TRACKING_ACTIVE("${BrandConfig.APP_NAME} · Online · Tracking active delivery", "${BrandConfig.APP_NAME} · ஆன்லைன் · Delivery track ஆகுது"),
+    NOTIF_TRACKING_IDLE("${BrandConfig.APP_NAME} · Online · Waiting for orders", "${BrandConfig.APP_NAME} · ஆன்லைன் · Order-க்கு காத்திருக்கு"),
     NOTIF_NEW_OFFER("New order · %s", "புது order · %s"),
     LOCATION_RATIONALE("Location is used only while you're online to assign nearby orders and share live trip status with the customer.",
         "நீங்க ஆன்லைன்ல இருக்கும்போது மட்டும் பக்கத்து order assign பண்ணவும் customer-க்கு live status காட்டவும் location use ஆகும்."),

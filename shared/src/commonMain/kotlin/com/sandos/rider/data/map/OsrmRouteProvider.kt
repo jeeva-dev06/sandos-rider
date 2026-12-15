@@ -1,5 +1,6 @@
 package com.sandos.rider.data.map
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.PlatformConfig
 import com.sandos.rider.data.api.GeoPoint
 import com.sandos.rider.data.api.MapsRouteRequest
@@ -163,7 +164,7 @@ object OsrmRouteProvider {
         return withContext(Dispatchers.IO) {
             try {
                 val resp = httpClient.get(url) {
-                    header("User-Agent", "SandosRider/${PlatformConfig.versionName} (contact: support@sandos.in)")
+                    header("User-Agent", "${BrandConfig.USER_AGENT_PRODUCT}/${PlatformConfig.versionName} (contact: ${BrandConfig.SUPPORT_EMAIL})")
                 }
                 if (!resp.status.isSuccess()) return@withContext null
                 val body = resp.bodyAsText()

@@ -3,6 +3,7 @@ package com.sandos.rider.data.api
 import com.sandos.rider.data.auth.TokenStore
 import com.sandos.rider.domain.percentEncodeQueryValue
 import io.ktor.client.engine.HttpClientEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -161,6 +162,23 @@ class RemoteRiderRepository(
         val id = backendOrderIdOrNull(orderId)
             ?: return RiderResult.Failure(RiderError.Http(422, "Order id is not a backend order"))
         return safeApiCall { http.post("api/v1/payments/razorpay/doorstep-qr", DoorstepQrRequest(id)) }
+    }
+
+    /**
+     * sandos-backend's readiness probe `GET /api/v1/health/deep`: 200 once the app and its database answer, 503 while
+     * the database is still waking. A server without it (404) falls back to the liveness probe `GET /health`.
+     */
+    override suspend fun serverReady(): RiderResult<Boolean> = try {
+        val deep = http.get("api/v1/health/deep").status.value
+        when {
+            deep in 200..299 -> RiderResult.Success(true)
+            deep == 404 -> RiderResult.Success(http.get("health").status.value in 200..299)
+            else -> RiderResult.Success(false)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        RiderResult.Failure(RiderError.Network)
     }
 
     override suspend fun razorpayStatus(orderId: String): RiderResult<RazorpayPaymentStatus> {

@@ -43,7 +43,7 @@ object SimulatorLegPlanner {
     const val KITCHEN_STOP_METERS = 10.0
     const val DROP_STOP_METERS = 15.0
 
-    /** SANDOS Thoraipakkam (12.9416, 80.2362). */
+    /** The fallback kitchen from [com.sandos.rider.BrandConfig] (Sandos Thoraipakkam, 12.9416, 80.2362). */
     val THORAIPAKKAM: GeoPoint = MapDefaults.DEFAULT_POINT
 
     fun legFor(status: OrderStatus?): SimLegKind? = when (status) {

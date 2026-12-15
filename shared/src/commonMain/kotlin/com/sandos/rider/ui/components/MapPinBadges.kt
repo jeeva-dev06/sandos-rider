@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import com.sandos.rider.BrandConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,7 +72,7 @@ internal fun KitchenPinBadge(size: Dp, compact: Boolean) {
     ) {
         Icon(
             imageVector = Icons.Rounded.Storefront,
-            contentDescription = "Sandos Pickup",
+            contentDescription = BrandConfig.PICKUP_PIN_LABEL,
             tint = Color.White,
             modifier = Modifier.size(if (compact) 14.dp else 16.dp),
         )

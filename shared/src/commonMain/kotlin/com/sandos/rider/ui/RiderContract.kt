@@ -97,6 +97,8 @@ data class RiderUiState(
     val earnings: Earnings? = null,
 
     val networkOnline: Boolean = true,
+    /** The backend is cold-starting (timeouts / 502-504 while the phone is online): calm notice + retry with backoff. */
+    val serverWaking: Boolean = false,
     val pendingSyncCount: Int = 0,
     val message: UiMessage? = null,
 

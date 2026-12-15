@@ -177,13 +177,21 @@ data class RiderOrder(
     /** Stable building identifier used to look up verified Gate Notes. */
     @SerialName("building_key") val buildingKey: String? = null,
     @SerialName("payout_breakdown") val payoutBreakdown: PayoutBreakdown? = null,
-    // ---- v2.2.2 (backend v4.6.1 kitchen scheduling; optional: the rider view may omit them)
-    /** STANDARD / SCHEDULED / BULK when the server sends it (snake or camel case). */
+    // ---- v2.2.2 (backend v4.6.1 kitchen scheduling; optional: an older server omits them)
+    /** STANDARD / SCHEDULED / BULK, sent explicitly since backend bcaf553 (snake or camel case). */
     @SerialName("order_type") val orderTypeSnake: String? = null,
     @SerialName("orderType") val orderTypeCamel: String? = null,
     /** Customer / catering note for the whole order (e.g. "Bulk catering · 40 guests · Lunch"). */
     @SerialName("delivery_instructions") val deliveryInstructions: String? = null,
+    // ---- v2.3 (backend bcaf553)
+    /** The booked slot (epoch ms); null for an order cooked now. */
+    @SerialName("scheduled_for") val scheduledFor: Long? = null,
+    /** ACTIVE (the kitchen is cooking it) or UPCOMING (it waits for its prep time). */
+    @SerialName("kitchen_queue") val kitchenQueueRaw: String? = null,
 ) {
+    /** The kitchen queue the server reports; ACTIVE when an older server sends none. */
+    val kitchenQueue: KitchenQueue get() = KitchenQueue.parse(kitchenQueueRaw)
+
     val itemCount: Int get() = items.sumOf { it.qty }
 
     /** STANDARD, SCHEDULED (a booked slot or a `#P-` pre-order token) or BULK. */
@@ -192,8 +200,17 @@ data class RiderOrder(
     /** "#S-0042" / "#P-0042": the backend strips the "#" and the app adds exactly one back. */
     val displayToken: String get() = OrderKind.displayToken(orderNumber)
 
-    /** The booked slot for a scheduled / bulk order (epoch ms), else null. */
-    val scheduledSlotMs: Long? get() = promisedBy.takeIf { orderKind != OrderKind.STANDARD && it > 0 }
+    /**
+     * The booked slot (epoch ms) for a scheduled / bulk order, else null: the server's `scheduled_for` when it sends
+     * one, else (an older server) the promised time of an order recognised as scheduled.
+     */
+    val scheduledSlotMs: Long?
+        get() {
+            val kind = orderKind
+            if (kind == OrderKind.STANDARD) return null
+            scheduledFor?.takeIf { it > 0 }?.let { return it }
+            return promisedBy.takeIf { it > 0 }
+        }
     val isCod: Boolean get() = paymentMode == PaymentMode.COD
 
     /**
@@ -684,3 +701,15 @@ data class MonthlyStatement(
     @SerialName("on_time_rate_pct") val onTimeRatePct: Int = 0,
     @SerialName("generated_at") val generatedAtEpochMs: Long = 0,
 )
+
+/** Where a scheduled order sits in the kitchen (backend bcaf553 `kitchen_queue`). */
+enum class KitchenQueue {
+    ACTIVE,
+    UPCOMING,
+    ;
+
+    companion object {
+        fun parse(raw: String?): KitchenQueue =
+            if (raw?.trim()?.uppercase() == "UPCOMING") UPCOMING else ACTIVE
+    }
+}

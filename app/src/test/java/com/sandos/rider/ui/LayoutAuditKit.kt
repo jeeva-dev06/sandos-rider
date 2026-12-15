@@ -138,6 +138,15 @@ fun SemanticsNode.label(): String {
 object AuditFixtures {
     const val NOW = 1_765_700_000_000L
 
+    /**
+     * Booked slots relative to the device clock the kind badge formats against: tomorrow 12:30 PM ("Tomorrow" /
+     * "நாளை", the widest Tamil form) and three days out ("18 Dec 12:30 PM" / "18/12 12:30 PM").
+     */
+    private fun slotInDays(days: Long): Long = java.time.LocalDate.now().plusDays(days).atTime(12, 30)
+        .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val SLOT_TOMORROW: Long = slotInDays(1)
+    val SLOT_LATER: Long = slotInDays(3)
+
     val branch = Branch("7", "Sandos Thoraipakkam OMR Signature Kitchen", "Thoraipakkam", 12.9416, 80.2366, "9000000000", "sandos@upi")
 
     val rider = RiderProfile(
@@ -152,6 +161,9 @@ object AuditFixtures {
         token: String = "P-0042",
         cod: Boolean = true,
         orderType: String? = "SCHEDULED",
+        /** Backend bcaf553 sends the slot and kitchen queue with an explicit order type; an older server sends neither. */
+        scheduledFor: Long? = if (orderType != null) SLOT_TOMORROW else null,
+        kitchenQueue: String? = if (orderType != null) "ACTIVE" else null,
     ) = RiderOrder(
         id = id,
         orderNumber = token,
@@ -187,6 +199,8 @@ object AuditFixtures {
         bagColor = BagColorTag.ORANGE,
         buildingKey = "bk-1",
         orderTypeSnake = orderType,
+        scheduledFor = scheduledFor,
+        kitchenQueueRaw = kitchenQueue,
         deliveryInstructions = "Scheduled lunch slot · ring the security desk first",
     )
 
@@ -238,9 +252,16 @@ object AuditFixtures {
         nowMs = NOW,
         available = if (online) {
             listOf(
-                DispatchOffer("off-1", order(OrderStatus.ASSIGNED, id = "51", token = "P-0019", orderType = null), 30, 1.2),
+                // bcaf553: an explicit scheduled order a few days out, still waiting for its prep time.
+                DispatchOffer(
+                    "off-1",
+                    order(OrderStatus.ASSIGNED, id = "51", token = "P-0019", scheduledFor = SLOT_LATER, kitchenQueue = "UPCOMING"),
+                    30, 1.2,
+                ),
                 DispatchOffer("off-2", order(OrderStatus.ASSIGNED, id = "52", token = "S-0104", cod = false, orderType = null)
                     .copy(promisedBy = NOW + 30 * 60_000L, placedAt = NOW), 30, 0.8),
+                // An older server: no order_type, recognised by its #P- token.
+                DispatchOffer("off-3", order(OrderStatus.ASSIGNED, id = "53", token = "P-0020", orderType = null), 30, 1.6),
             )
         } else emptyList(),
         earnings = earnings(),

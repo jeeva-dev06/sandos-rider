@@ -25,8 +25,8 @@ fun MainViewController(
     versionName: String,
     defaultApiUrl: String,
     googleMapsApiKey: String,
-    sandosUpiVpa: String = "sandos.thoraipakkam@okicici",
-    sandosUpiName: String = "Sandos Thoraipakkam",
+    sandosUpiVpa: String = BrandConfig.DEFAULT_UPI_VPA,
+    sandosUpiName: String = BrandConfig.DEFAULT_UPI_PAYEE_NAME,
 ): UIViewController {
     PlatformConfig.configure(
         versionName = versionName.ifBlank { "2.2.1" },

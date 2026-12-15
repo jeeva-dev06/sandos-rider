@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.PlatformActions
 
 import androidx.compose.foundation.BorderStroke
@@ -143,7 +144,7 @@ fun BreakdownRelaySheet(
                     Text(tr(S.SOS_CALL_MANAGER), style = MaterialTheme.typography.labelLarge, maxLines = 2)
                 }
                 OutlinedButton(
-                    onClick = { PlatformActions.dialPhone("112") },
+                    onClick = { PlatformActions.dialPhone(BrandConfig.EMERGENCY_PHONE) },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 56.dp),

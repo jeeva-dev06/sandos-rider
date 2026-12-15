@@ -1,5 +1,6 @@
 package com.sandos.rider.data.api
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.domain.DeliveryPinHash
 import com.sandos.rider.domain.UpiPayment
 import com.sandos.rider.PlatformClock
@@ -505,8 +506,8 @@ class DemoRiderRepository(
                     qrId = "qr_demo_$orderId",
                     qrImageUrl = null,
                     upiUri = UpiPayment.buildUri(
-                        order.branch.upiVpa.ifBlank { "sandos.thoraipakkam@okicici" },
-                        "Sandos Thoraipakkam",
+                        order.branch.upiVpa.ifBlank { BrandConfig.DEFAULT_UPI_VPA },
+                        BrandConfig.DEFAULT_UPI_PAYEE_NAME,
                         due,
                         order.orderNumber,
                     ),

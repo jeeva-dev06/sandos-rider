@@ -1,5 +1,6 @@
 package com.sandos.rider.pdf
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.data.api.MonthlyStatement
 import com.sandos.rider.i18n.Lang
 import com.sandos.rider.i18n.RiderStrings
@@ -59,7 +60,7 @@ object StatementPdfContent {
     }
 
     fun fileName(s: MonthlyStatement): String =
-        "Sandos-Rider-Statement-${slug(s.riderId)}-${slug(s.monthLabel)}.pdf"
+        "${BrandConfig.APP_NAME.replace(' ', '-')}-Statement-${slug(s.riderId)}-${slug(s.monthLabel)}.pdf"
 
     private fun slug(v: String): String {
         val t = v.trim().replace(Regex("[^A-Za-z0-9._-]+"), "-").replace(Regex("-{2,}"), "-").trim('-')

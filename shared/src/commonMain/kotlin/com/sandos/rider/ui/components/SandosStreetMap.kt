@@ -1,5 +1,6 @@
 package com.sandos.rider.ui.components
 
+import com.sandos.rider.BrandConfig
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,8 +51,8 @@ private const val RESLICE_METERS = 3.0
 fun SandosStreetMap(
     modifier: Modifier = Modifier,
     online: Boolean = true,
-    kitchenLat: Double = 12.9416,
-    kitchenLng: Double = 80.2362,
+    kitchenLat: Double = BrandConfig.FALLBACK_KITCHEN_LAT,
+    kitchenLng: Double = BrandConfig.FALLBACK_KITCHEN_LNG,
     riderLat: Double? = null,
     riderLng: Double? = null,
     stops: List<TacticalStopMarker> = emptyList(),

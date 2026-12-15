@@ -1,5 +1,6 @@
 package com.sandos.rider.domain
 
+import com.sandos.rider.BrandConfig
 import com.sandos.rider.data.api.GeoPoint
 import kotlin.math.PI
 import kotlin.math.abs
@@ -14,9 +15,9 @@ import kotlin.math.sinh
 import kotlin.math.tan
 
 object MapDefaults {
-    /** Sandos Thoraipakkam hub on OMR, Chennai — safe camera fallback when coordinates are missing or (0, 0). */
-    const val DEFAULT_LAT = 12.9416
-    const val DEFAULT_LNG = 80.2362
+    /** The brand's fallback kitchen ([BrandConfig]) — safe camera fallback when coordinates are missing or (0, 0). */
+    const val DEFAULT_LAT = BrandConfig.FALLBACK_KITCHEN_LAT
+    const val DEFAULT_LNG = BrandConfig.FALLBACK_KITCHEN_LNG
     val DEFAULT_POINT = GeoPoint(DEFAULT_LAT, DEFAULT_LNG)
 
     const val MIN_ZOOM = 10.5

@@ -89,6 +89,14 @@ interface RiderRepository {
     suspend fun paymentsConfig(): RiderResult<PaymentsConfig> = unsupported()
     suspend fun doorstepQr(orderId: String): RiderResult<DoorstepQrResponse> = unsupported()
     suspend fun razorpayStatus(orderId: String): RiderResult<RazorpayPaymentStatus> = unsupported()
+
+    // ---------------------------------------------------------------- v2.3
+
+    /**
+     * Whether the backend is up and its database answers (the cold-start wake-up probe). True by default: a server
+     * that cannot be probed is treated as ready so the caller simply retries.
+     */
+    suspend fun serverReady(): RiderResult<Boolean> = RiderResult.Success(true)
 }
 
 private fun unsupported(): RiderResult<Nothing> =

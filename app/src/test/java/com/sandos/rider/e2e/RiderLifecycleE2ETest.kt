@@ -1,6 +1,10 @@
 package com.sandos.rider.e2e
 
+import com.sandos.rider.data.api.AuthTokens
 import com.sandos.rider.data.api.GeoPoint
+import com.sandos.rider.data.api.RiderJson
+import com.sandos.rider.data.api.RiderProfile
+import com.sandos.rider.data.api.KitchenQueue
 import com.sandos.rider.data.api.OrderStatus
 import com.sandos.rider.data.api.PaymentCollectedMode
 import com.sandos.rider.data.api.PaymentMode
@@ -13,6 +17,7 @@ import com.sandos.rider.data.offline.OfflineActionQueue
 import com.sandos.rider.data.offline.replayQueuedAction
 import com.sandos.rider.data.prefs.AppSettings
 import com.sandos.rider.data.prefs.InMemorySettingsRepository
+import com.sandos.rider.domain.ColdStartPolicy
 import com.sandos.rider.domain.DoorstepUpiPhase
 import com.sandos.rider.location.AdaptiveLocationPolicy
 import com.sandos.rider.domain.OrderKind
@@ -28,7 +33,9 @@ import com.sandos.rider.ui.components.orderKindLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,12 +77,26 @@ class RiderLifecycleE2ETest {
 
     // ------------------------------------------------------------------ harness
 
-    private inner class Harness(val scope: TestScope, devSimulator: Boolean) {
+    /**
+     * @param asleepForMs the backend host is asleep (cold start) for this long from the start.
+     * @param restoredSession the rider was already signed in when the app starts (session restore on launch).
+     */
+    private inner class Harness(
+        val scope: TestScope,
+        devSimulator: Boolean,
+        asleepForMs: Long = 0,
+        restoredSession: Boolean = false,
+    ) {
         val start = 1_765_700_000_000L
         val clock = { start + scope.testScheduler.currentTime }
-        val backend = FakeSandosBackend(clock)
+        val backend = FakeSandosBackend(clock).also { it.asleepUntil = start + asleepForMs }
         val ws = FakeRiderSocket()
-        val tokens = InMemoryTokenStore()
+        val tokens = InMemoryTokenStore().also { store ->
+            if (restoredSession) {
+                store.saveTokens(AuthTokens(accessToken = "at-301", refreshToken = "rt-301"))
+                store.saveRider(RiderJson.decodeFromJsonElement(RiderProfile.serializer(), backend.rider))
+            }
+        }
         val connectivity = MutableStateFlow(true)
         val queue = OfflineActionQueue(java.io.File(tmp.root, "queue-${System.nanoTime()}.json"))
         val remote = RemoteRiderRepository(
@@ -204,7 +225,8 @@ class RiderLifecycleE2ETest {
         payout: Int = 62,
         placedAt: Long = 1_765_700_000_000L,
         promisedBy: Long = placedAt + 40 * 60_000L,
-        orderType: String? = null,
+        orderType: String = "STANDARD",
+        scheduledFor: Long? = null,
         instructions: String? = null,
         items: List<FakeSandosBackend.Item> = listOf(
             FakeSandosBackend.Item("i1", "Chicken Biryani", 2, listOf("HOT_FOOD")),
@@ -212,7 +234,8 @@ class RiderLifecycleE2ETest {
         ),
     ) = FakeSandosBackend.Order(
         id = id, token = token, cod = cod, total = total, payout = payout, items = items,
-        placedAt = placedAt, promisedBy = promisedBy, pin = "4321", orderType = orderType, instructions = instructions,
+        placedAt = placedAt, promisedBy = promisedBy, pin = "4321", orderType = orderType, scheduledFor = scheduledFor,
+        instructions = instructions,
     )
 
     // ------------------------------------------------------------------ 1. the full happy path
@@ -323,11 +346,11 @@ class RiderLifecycleE2ETest {
         h.goOnline()
         val now = h.clock()
 
-        // A #P- pre-order booked yesterday for today's 12:30 slot (the backend's rider view has no order_type).
+        // A #P- pre-order booked yesterday for today's slot: bcaf553 sends order_type SCHEDULED and scheduled_for.
         val slot = now + 50 * 60_000L
         val pre = h.backend.addOrder(
             order(
-                "4201", "P-0042", cod = false, total = 1_245, payout = 84,
+                "4201", "P-0042", cod = false, total = 1_245, payout = 84, orderType = "SCHEDULED", scheduledFor = slot,
                 placedAt = now - 20 * 3_600_000L, promisedBy = slot,
                 items = listOf(
                     FakeSandosBackend.Item("p1", "Chettinad Biryani Family Pack", 3, listOf("HOT_FOOD")),
@@ -342,6 +365,8 @@ class RiderLifecycleE2ETest {
         assertEquals("#P-0042", a.displayToken)
         assertEquals("P-0042", OrderKind.shortToken(a.orderNumber))
         assertEquals(slot, a.scheduledSlotMs)
+        assertEquals(slot, a.scheduledFor)
+        assertEquals(KitchenQueue.ACTIVE, a.kitchenQueue)
         assertEquals(9, a.itemCount)
         assertEquals("Less spicy", a.items.single { it.id == "p2" }.note)
         val label = orderKindLabel(a, scheduled = "Scheduled", preOrder = "Pre-order", bulk = "Bulk", items = "9 items")
@@ -357,6 +382,7 @@ class RiderLifecycleE2ETest {
         val bulk = h.backend.addOrder(
             order(
                 "4202", "S-0520", cod = true, total = 9_600, payout = 220, orderType = "BULK",
+                scheduledFor = now + 3 * 3_600_000L,
                 instructions = "Catering for 40 · use service gate 2", promisedBy = now + 3 * 3_600_000L,
                 items = listOf(
                     FakeSandosBackend.Item("b1", "Veg Meals", 40, listOf("VEG", "HOT_FOOD")),
@@ -475,6 +501,101 @@ class RiderLifecycleE2ETest {
         h.awaitUntil("earnings") { h.s().earnings?.todayTrips == 1 }
         assertEquals(70 + 20, h.s().earnings!!.todayEarnings)
         assertEquals(20, h.backend.todayWaitPay)
+    }
+
+    // ------------------------------------------------------------------ 6. cold start (sleeping backend host)
+
+    /** A harness whose ViewModel is cancelled at the end, so a rider left signed out leaves no socket poll running. */
+    private fun TestScope.coldHarness(
+        asleepForMs: Long = 0,
+        restoredSession: Boolean = false,
+        body: (Harness) -> Unit,
+    ) {
+        val h = Harness(this, devSimulator = false, asleepForMs = asleepForMs, restoredSession = restoredSession)
+        try {
+            body(h)
+        } finally {
+            h.vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun coldStartOnLogin_showsWakingNotice_retriesWithBackoff_andSignsIn() = runTest(dispatcher) {
+        coldHarness(asleepForMs = 25_000) { h ->
+            h.vm.dispatch(RiderAction.RequestOtp("9000000002")); h.step(100)
+            assertTrue("waking notice shown", h.s().serverWaking)
+            assertTrue("the button keeps spinning", h.s().auth.loading)
+            assertNull("no error while waking", h.s().auth.error)
+
+            h.awaitUntil("OTP sent once the host is up") { h.s().auth.otpSent }
+            assertFalse(h.s().serverWaking)
+            assertNull(h.s().auth.error)
+            assertEquals("246810", h.s().auth.devOtp)
+            assertTrue("the sleeping host was hit", h.backend.coldHits >= 2)
+            assertTrue("the readiness probe was polled", h.backend.count("GET", "/api/v1/health/deep") >= 1)
+            assertEquals("one OTP request reached the app", 1, h.backend.count("POST", "/auth/otp/request"))
+
+            h.vm.dispatch(RiderAction.VerifyOtp("9000000002", "246810")); h.step()
+            assertTrue(h.s().isLoggedIn)
+            assertEquals(1, h.backend.count("POST", "/auth/otp/verify"))
+        }
+    }
+
+    @Test
+    fun coldStartWhenGoingOnline_withTimeouts_recoversWithOneDutyCall() = runTest(dispatcher) {
+        coldHarness { h ->
+            h.login()
+            h.backend.asleepUntil = h.clock() + 40_000
+            h.backend.asleepTimesOut = true
+
+            h.vm.dispatch(RiderAction.ToggleDuty); h.step(100)
+            assertTrue(h.s().serverWaking)
+            assertTrue(h.s().dutyBusy)
+            h.awaitUntil("online") { h.s().duty == com.sandos.rider.data.api.DutyStatus.ONLINE }
+            assertFalse(h.s().serverWaking)
+            assertFalse(h.s().dutyBusy)
+            assertEquals("ONLINE", h.backend.duty)
+            assertEquals(1, h.backend.count("POST", "/rider/duty"))
+            assertFalse("no error toast", h.s().message?.isError == true)
+        }
+    }
+
+    @Test
+    fun coldStartOnLaunch_restoredSession_waitsForTheServer_thenLoadsTheShift() = runTest(dispatcher) {
+        coldHarness(asleepForMs = 30_000, restoredSession = true) { h ->
+            h.step(100)
+            assertTrue(h.s().isLoggedIn)
+            assertTrue(h.s().serverWaking)
+            h.awaitUntil("earnings and vault loaded") { h.s().earnings != null && h.s().cashShift != null }
+            assertFalse(h.s().serverWaking)
+            assertNull("no offline / error toast after waking", h.s().message)
+        }
+    }
+
+    @Test
+    fun coldStartThatNeverEnds_givesUpCalmly_afterTheBudget() = runTest(dispatcher) {
+        coldHarness(asleepForMs = 60 * 60_000L) { h ->
+            h.vm.dispatch(RiderAction.RequestOtp("9000000002")); h.step(100)
+            assertTrue(h.s().serverWaking)
+            h.awaitUntil("gave up", maxSteps = 400, stepMs = 1_000) { !h.s().auth.loading }
+            assertFalse(h.s().serverWaking)
+            assertFalse(h.s().auth.otpSent)
+            assertEquals(RiderStrings.get(Lang.EN, S.SERVER_WAKE_SLOW), h.s().auth.error)
+            assertTrue("bounded probes: ${h.backend.coldHits}", h.backend.coldHits <= 1 + 2 * ColdStartPolicy.MAX_PROBES)
+        }
+    }
+
+    @Test
+    fun anOfflinePhone_isReportedAsOffline_withoutWakeUpRetries() = runTest(dispatcher) {
+        coldHarness { h ->
+            h.backend.networkDown = true
+            h.connectivity.value = false
+            h.vm.dispatch(RiderAction.RequestOtp("9000000002")); h.step(100)
+            assertFalse(h.s().serverWaking)
+            assertFalse(h.s().auth.loading)
+            assertEquals(RiderStrings.get(Lang.EN, S.NETWORK_OFFLINE), h.s().auth.error)
+            assertEquals(0, h.backend.coldHits)
+        }
     }
 
     // ------------------------------------------------------------------ socket

@@ -21,13 +21,18 @@ enum class OrderKind {
         /** A promise further out than this after placing is a booked slot, not an ASAP order. */
         const val SCHEDULED_LEAD_MS = 90 * 60_000L
 
+        /**
+         * The server's explicit `order_type` wins (backend bcaf553 always sends it). Only an older server that omits
+         * it falls back to the `#P-` pre-order token, a `scheduled_for` slot, or a promise far past the ASAP window.
+         */
         fun of(order: RiderOrder): OrderKind {
             when ((order.orderTypeSnake ?: order.orderTypeCamel)?.trim()?.uppercase()) {
                 "BULK" -> return BULK
                 "SCHEDULED" -> return SCHEDULED
-                "STANDARD" -> return if (isPreOrderToken(order.orderNumber)) SCHEDULED else STANDARD
+                "STANDARD" -> return STANDARD
             }
             if (isPreOrderToken(order.orderNumber)) return SCHEDULED
+            if ((order.scheduledFor ?: 0L) > 0L) return SCHEDULED
             val lead = order.promisedBy - order.placedAt
             return if (order.placedAt > 0 && order.promisedBy > 0 && lead > SCHEDULED_LEAD_MS) SCHEDULED else STANDARD
         }
